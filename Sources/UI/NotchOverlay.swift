@@ -111,6 +111,17 @@ final class NotchState {
     /// Space between the screen edge and the island.
     var topInset: CGFloat = 0
     var hovering = false
+    /// A white halo around the shape, to light a face in a dark room.
+    /// What sits in the ring: the face, or the fingerprint when Touch ID opened the Mac.
+    var mark = GlyphMark.face
+    var lit = false {
+        didSet { if lit != oldValue { onLight?(lit) } }
+    }
+    var onLight: ((Bool) -> Void)?
+    /// How strong the light is, from the Comfort, Balanced or Reliable choice.
+    var lightScale = 0.85
+    /// When the light was stepped up, if it was.
+    var boostedAt: Date?
     var onHover: (() -> Void)?
     var onConfirm: (() -> Void)?
     var onDismiss: (() -> Void)?
@@ -350,6 +361,7 @@ struct NotchView: View {
         .frame(width: 460, height: 300, alignment: .top)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : open ? Theme.open : Theme.close, value: state.phase)
         .animation(.spring(duration: 0.25, bounce: 0.3), value: state.hovering)
+        .animation(.easeInOut(duration: 0.5), value: state.lit)
         .onChange(of: state.phase) { _, phase in
             if case .failure = phase { withAnimation(.linear(duration: 0.5)) { shakes += 1 } }
         }
@@ -400,7 +412,7 @@ struct NotchView: View {
             EmptyView()
         case .notice(let name, let heading, let message):
             card { NoticeIcon(symbol: name, frozenAt: frozenAt) } text: {
-                title(heading)
+                noticeTitle(name, heading)
                 detail(message)
             }
         case .prompt(let heading, let message):
@@ -493,7 +505,7 @@ struct NotchView: View {
             .frame(maxHeight: .infinity, alignment: .top)
         case .notice(let name, let heading, let message):
             stack { NoticeIcon(symbol: name, frozenAt: frozenAt) } text: {
-                title(heading)
+                noticeTitle(name, heading)
                 detail(message)
             }
         case .prompt(let heading, let message):
@@ -560,7 +572,7 @@ struct NotchView: View {
             }
         case .notice(let name, let heading, let message):
             card { NoticeIcon(symbol: name, frozenAt: frozenAt) } text: {
-                title(heading)
+                noticeTitle(name, heading)
                 detail(message)
             }
         case .prompt(let heading, let message):
@@ -575,7 +587,12 @@ struct NotchView: View {
         case .failure(let text): RefusedFace(message: text, frozenAt: frozenAt).id(text)
         case .passwordRequired: LockIcon(colour: .white, frozenAt: frozenAt).padding(1).scaleEffect(0.91)
         // One view for looking, hints and success.
-        default: UnlockGlyph(success: state.isSuccess, frozenAt: frozenAt, cue: state.cue)
+        default:
+            if state.mark != .face, state.isSuccess {
+                TouchIDGlyph(frozenAt: frozenAt, mark: state.mark)
+            } else {
+                UnlockGlyph(success: state.isSuccess, frozenAt: frozenAt, cue: state.cue)
+            }
         }
     }
 
@@ -635,6 +652,11 @@ struct NotchView: View {
         .buttonStyle(.plain)
     }
 
+    /// The countdown counts; every other notice just says its title.
+    @ViewBuilder private func noticeTitle(_ symbol: String, _ heading: String) -> some View {
+        if symbol == "lock.countdown" { CountdownTitle(frozenAt: frozenAt) } else { title(heading) }
+    }
+
     private func title(_ text: String) -> some View {
         Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
             .lineLimit(1).contentTransition(.opacity)
@@ -687,14 +709,61 @@ private final class KeyablePanel: NSPanel {
 final class NotchPresenter {
     let state = NotchState()
     private var panel: NSPanel?
+    /// The wide, click-through window the light spreads across.
+    private var lightPanel: NSPanel?
+    private var lightScreen: NSScreen?
     private var collapseTask: Task<Void, Never>?
     private var passthrough: Timer?
     /// While armed the closed panel stays up at the lock screen, waiting to be hovered.
     private var armed = false
+    /// The Touch ID tick is carrying on above the desktop, in the lock screen's own layer.
+    private var keepsLockSpace = false
     /// Set by the notch test mode; otherwise the user's choice applies.
     var forcedStyle: NotchState.Preference?
     /// Pretend the screen is of this kind (Settings previews and tests).
     var forcedKind: ScreenKind?
+
+    init() {
+        state.onLight = { [weak self] on in self?.setLight(on) }
+    }
+
+    /// Lights the top of the screen, or lets it fade away.
+    private func setLight(_ on: Bool) {
+        if on {
+            guard let screen = lightScreen, let main = panel, main.isVisible else { return }
+            let size = CGSize(width: screen.frame.width, height: screen.frame.height * LightField.spread * 1.5 + 280)
+            let light = lightPanel ?? {
+                let made = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                made.isOpaque = false
+                made.backgroundColor = .clear
+                made.hasShadow = false
+                made.isReleasedWhenClosed = false
+                made.ignoresMouseEvents = true
+                made.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+                lightPanel = made
+                return made
+            }()
+            // A display that can show white brighter than white gets a brighter step-up. Whether
+            // the window really draws in that range wants checking on the display itself.
+            let headroom = max(min(screen.maximumExtendedDynamicRangeColorComponentValue, 2.5), 1)
+            let hosting = NSHostingView(rootView: LightLayer(state: state, screen: screen.frame.size, headroom: headroom))
+            if headroom > 1.05 { hosting.layer?.wantsExtendedDynamicRangeContent = true }
+            light.contentView = hosting
+            light.setFrame(NSRect(x: screen.frame.minX, y: screen.frame.maxY - size.height, width: size.width, height: size.height),
+                           display: true)
+            light.level = main.level
+            light.order(.below, relativeTo: main.windowNumber)
+            LockScreenSpace.adopt(light)
+            light.order(.below, relativeTo: main.windowNumber)
+        } else {
+            // After the fade.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(0.8))
+                guard let self, !state.lit else { return }
+                lightPanel?.orderOut(nil)
+            }
+        }
+    }
 
     func arm(onHover: @escaping () -> Void) {
         armed = true
@@ -713,7 +782,9 @@ final class NotchPresenter {
         collapseTask?.cancel()
         // What was shown, in order, so a real unlock can be checked afterwards.
         switch phase {
-        case .scanning: EventLog.write("Notch: looking")
+        case .scanning:
+            state.mark = .face
+            EventLog.write("Notch: looking")
         case .hint(let text): EventLog.write("Notch: hint \(text)")
         case .success(nil): EventLog.write("Notch: success animation")
         default: break
@@ -765,6 +836,18 @@ final class NotchPresenter {
         try? await Task.sleep(for: .seconds(Self.successHold))
     }
 
+    /// The Touch ID tick, in the same ring: it spreads out from the fingerprint and turns into
+    /// the tick. Shown over whatever is on screen once the Mac has opened.
+    func showTouchID() { showAuth(.fingerprint) }
+
+    /// The tick for Touch ID or the password, in the same ring: the mark spreads out from the middle
+    /// and turns into the tick. Shown over whatever is on screen once the Mac has opened.
+    func showAuth(_ mark: GlyphMark) {
+        state.mark = mark
+        show(.success(nil))
+        collapse(after: Self.successHold + 0.4)
+    }
+
     func collapse(after delay: TimeInterval = 0) {
         collapseTask?.cancel()
         collapseTask = Task { [weak self] in
@@ -789,25 +872,43 @@ final class NotchPresenter {
         close()
     }
 
+    /// Touch ID opened the Mac while the shape was up: carry on in the same shape, turning the face
+    /// ring into the fingerprint and then the tick, instead of closing and opening it again. It stays
+    /// above the desktop for the length of the tick, then goes as usual.
+    func continueAs(_ mark: GlyphMark) {
+        armed = false
+        state.onHover = nil
+        keepsLockSpace = true
+        state.lit = false
+        state.boostedAt = nil
+        showAuth(mark)
+    }
+
     /// Whether anything of ours is on screen.
     var isOnScreen: Bool { panel?.isVisible ?? false }
 
     /// The panel is thrown away rather than reused: once moved between spaces it may not reappear.
     private func close() {
+        keepsLockSpace = false
+        lightPanel?.orderOut(nil)
+        lightPanel = nil
+        state.lit = false
+        state.boostedAt = nil
         LockScreenSpace.destroy(panel)
         panel?.orderOut(nil)
         panel = nil
         passthrough?.invalidate()
         passthrough = nil
         state.phase = .closed
+        state.mark = .face
         state.hovering = false
     }
 
     private func present() {
-        if !Screen.isLocked, LockScreenSpace.exists { close() }
+        if !Screen.isLocked, LockScreenSpace.exists, !keepsLockSpace { close() }
         let panel = ensurePanel()
         position(panel)
-        let level = Screen.isLocked ? NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1) : .statusBar
+        let level = Screen.isLocked || keepsLockSpace ? NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1) : .statusBar
         if !panel.isVisible || panel.level != level {
             panel.level = level
             panel.orderFrontRegardless()
@@ -856,6 +957,7 @@ final class NotchPresenter {
         let chosen = (defaults.bool(forKey: "notchFollowsPointer") ? underPointer : builtIn) ?? builtIn ?? NSScreen.main
         guard let screen = chosen else { return }
 
+        lightScreen = screen
         state.screen = forcedKind ?? ScreenKind.of(screen)
         let menuBar = max(screen.frame.maxY - screen.visibleFrame.maxY, 24)
         switch state.screen {

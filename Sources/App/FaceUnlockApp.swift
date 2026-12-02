@@ -50,7 +50,7 @@ private struct MenuContent: View {
             Button { delegate.showPermissions() } label: { Label("All Permissions…", systemImage: "checklist") }
         }
         Divider()
-        Button { Screen.lockNow() } label: { Label("Lock Screen", systemImage: "lock") }
+        Button { app.lockScreen() } label: { Label("Lock Screen", systemImage: "lock") }
         if app.isPaused {
             Button { app.resume() } label: { Label("Resume Face Unlock", systemImage: "play") }
         } else {

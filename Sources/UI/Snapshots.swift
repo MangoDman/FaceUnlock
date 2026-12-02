@@ -91,6 +91,14 @@ enum Snapshots {
             ("notice", .notice(symbol: "person.crop.circle.badge.exclamationmark", title: "2 Unrecognized Attempts",
                                message: "While your Mac was locked.")),
             ("prompt", .prompt(title: "Face Unlock Paused", message: UnlockPolicy.Reason.timedOut.message)),
+            ("countdown", .notice(symbol: "lock.countdown", title: "Locking in 5 Seconds",
+                                  message: "You’ve stepped away. Move the pointer to stay.")),
+            ("touchhint", .notice(symbol: "touchid", title: "Touch ID or Password",
+                                  message: "The camera is covered while the lid is closed.")),
+            ("touchid", .success(nil)),
+            ("passwordhint", .notice(symbol: "password.dots", title: "Type Your Password",
+                                     message: "There is no camera or Touch ID with the lid closed.")),
+            ("passwordtick", .success(nil)),
         ]
         // `--backdrop <picture>` puts a desktop behind each moment, as Settings previews do.
         let arguments = CommandLine.arguments
@@ -108,10 +116,12 @@ enum Snapshots {
                     : kind == .island ? CGSize(width: 62, height: 22) : CGSize(width: 90, height: 0)
                 state.topInset = kind == .island ? 7 : 0
                 state.phase = phase
+                if name == "touchid" { state.mark = .fingerprint }
+                if name == "passwordtick" { state.mark = .password }
                 save("notch-\(variant)-\(name)", size: CGSize(width: 460, height: 300),
                      ZStack(alignment: .top) {
                          if let backdrop { PreviewBackdrop(wallpaper: backdrop).frame(width: 460, height: 300).clipped() }
-                         NotchView(state: state, frozenAt: 0.4)
+                         NotchView(state: state, frozenAt: name == "touchid" || name == "passwordtick" ? 0.8 : 0.4)
                      })
             }
         }

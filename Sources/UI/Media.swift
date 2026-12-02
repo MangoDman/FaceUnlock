@@ -21,6 +21,31 @@ enum Media {
             gif(times.map { image(unlock(at: $0, pill: pill, backdrop: backdrop)) },
                 to: folder.appending(path: pill ? "unlock-pill.gif" : "unlock-compact.gif"))
         }
+        // The halo that lights a dark room: it fades in a second after the look begins.
+        for (name, height) in [("compact", 330.0), ("pill", 330.0), ("notch", 330.0)] {
+            let times = stride(from: 0.0, to: 6.0, by: 1 / fps)
+            gif(times.map { image(darkRoom(at: $0, style: name, height: height, backdrop: backdrop)) },
+                to: folder.appending(path: "halo-\(name).gif"))
+            png(image(darkRoom(at: 0.4, style: name, height: height, backdrop: backdrop)), to: folder.appending(path: "halo-\(name)-before.png"))
+            png(image(darkRoom(at: 3.0, style: name, height: height, backdrop: backdrop)), to: folder.appending(path: "halo-\(name)-after.png"))
+        }
+        // Touch ID's tick, and the countdown before the Mac locks itself.
+        func card(_ content: some View) -> some View {
+            content.frame(width: 300, height: 170).background(Color.black.clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous)))
+                .padding(20).background(Color(white: 0.12))
+        }
+        gif(stride(from: 0.0, to: 2.4, by: 1 / fps).map { t in
+            image(card(TouchIDGlyph(frozenAt: t).frame(width: 110, height: 110)))
+        }, to: folder.appending(path: "touchid-tick.gif"))
+        gif(stride(from: 0.0, to: 2.4, by: 1 / fps).map { t in
+            image(card(TouchIDGlyph(frozenAt: t, mark: .password).frame(width: 110, height: 110)))
+        }, to: folder.appending(path: "password-tick.gif"))
+        gif(stride(from: 0.0, to: 5.6, by: 1 / fps).map { t in
+            image(card(VStack(spacing: 8) {
+                CountdownLockIcon(time: t).frame(width: 84, height: 84)
+                CountdownTitle(frozenAt: t)
+            }))
+        }, to: folder.appending(path: "locking-countdown.gif"))
         for (name, time) in [("anim-1", 1.9), ("anim-2", 3.38), ("anim-3", 4.3), ("anim-4", 4.76)] {
             png(image(unlock(at: time, pill: false, backdrop: backdrop)), to: folder.appending(path: "\(name).png"))
         }
@@ -87,6 +112,58 @@ enum Media {
             }
         }
         .frame(width: 420, height: 150, alignment: .top)
+        .clipped()
+    }
+
+    /// The top of a screen in a dark room, with the halo coming up round the shape.
+    private static func darkRoom(at time: Double, style: String, height: CGFloat, backdrop: NSImage?) -> some View {
+        let lit = { () -> Double in
+            let x = min(max((time - 1.0) / 0.7, 0), 1)
+            return x * x * (3 - 2 * x)
+        }()
+        let glyph = Canvas { context, size in
+            UnlockGlyph.draw(&context, size: size, looking: time - 0.3, since: nil)
+        }
+        let compact = IslandShape(radius: 18, flare: 8, floating: false)
+        let notch = IslandShape(radius: 38, flare: 16, floating: false)
+        return ZStack(alignment: .top) {
+            if let backdrop {
+                Image(nsImage: backdrop).resizable().scaledToFill().frame(width: 640, height: height).clipped()
+                    .overlay(Color.black.opacity(0.78))
+            } else {
+                Color(red: 0.02, green: 0.02, blue: 0.04)
+            }
+            // The light spreading across a pretend 640 x 400 screen, a fifth of its height down.
+            if time >= 1.0 {
+                LightField(screen: CGSize(width: 640, height: 400),
+                           box: style == "pill" ? CGRect(x: 260, y: 14, width: 120, height: 120)
+                               : style == "notch" ? CGRect(x: 186, y: -80, width: 268, height: 270)
+                               : CGRect(x: 163.5, y: -80, width: 313, height: 116),
+                           radius: style == "pill" ? 60 : style == "notch" ? 38 : 18, frozenAt: time - 1.0)
+                    .frame(width: 640, height: height, alignment: .top)
+            }
+            switch style {
+            case "pill":
+                Circle().fill(.black).frame(width: 120, height: 120)
+                    .overlay { glyph.frame(width: FaceLayout.pill, height: FaceLayout.pill) }
+                    .offset(y: 14)
+            case "notch":
+                notch.fill(.black).frame(width: 268, height: 190)
+                    .overlay(alignment: .top) { glyph.frame(width: FaceLayout.notch, height: FaceLayout.notch).padding(.top, 50) }
+            default:
+                compact.fill(.black).frame(width: 313, height: 36)
+                    .overlay {
+                        HStack(spacing: 0) {
+                            Image(systemName: "lock.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 56)
+                            Spacer(minLength: 185)
+                            glyph.frame(width: FaceLayout.wing, height: FaceLayout.wing).frame(width: 56)
+                        }
+                        .frame(width: 297)
+                    }
+            }
+        }
+        .frame(width: 640, height: height, alignment: .top)
         .clipped()
     }
 

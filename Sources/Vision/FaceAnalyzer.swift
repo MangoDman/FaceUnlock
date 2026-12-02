@@ -20,7 +20,8 @@ struct FaceAnalyzer {
 
     var hasSpoofModel: Bool { spoofDetector != nil }
 
-    func analyze(_ pixels: CVPixelBuffer, liveness: Bool = false, spoofScore: Bool = false) -> Result {
+    func analyze(_ pixels: CVPixelBuffer, liveness: Bool = false, spoofScore: Bool = false,
+                 light: Bool = false) -> Result {
         let width = CGFloat(CVPixelBufferGetWidth(pixels)), height = CGFloat(CVPixelBufferGetHeight(pixels))
         // Rectangles first: that request estimates the head angles used during setup.
         let handler = VNImageRequestHandler(cvPixelBuffer: pixels, options: [:])
@@ -33,9 +34,22 @@ struct FaceAnalyzer {
         let faces = (request.results ?? []).filter { $0.boundingBox.height > 0.12 }
 
         var sample = FaceSample.none
-        sample.brightness = brightness(of: CIImage(cvPixelBuffer: pixels))
+        let whole = CIImage(cvPixelBuffer: pixels)
+        sample.brightness = brightness(of: whole)
+        if light {
+            sample.contrast = spread(of: whole)
+            // A face the detector found but the landmarks couldn't read.
+            sample.faceHint = (rectangles.results ?? []).contains { $0.boundingBox.height > 0.12 } && faces.isEmpty
+        }
         guard let face = faces.max(by: { $0.boundingBox.height < $1.boundingBox.height }),
               let marks = face.landmarks else { return Result(sample: sample, points: nil) }
+        if light {
+            // How good a picture of the face this is; the question the halo is really asking.
+            let scoring = VNDetectFaceCaptureQualityRequest()
+            scoring.inputFaceObservations = [face]
+            try? handler.perform([scoring])
+            sample.quality = scoring.results?.first?.faceCaptureQuality.map { CGFloat($0) }
+        }
 
         let size = CGSize(width: width, height: height)
         func points(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] { region?.pointsInImage(imageSize: size) ?? [] }
@@ -99,6 +113,24 @@ struct FaceAnalyzer {
             if spoofScore { result.modelScore = spoofDetector?.score(image, face: box) }
         }
         return result
+    }
+
+    /// The gap between the dark and bright parts of the picture: 5th to 95th percentile of
+    /// luminance over a small copy of it.
+    private func spread(of image: CIImage) -> CGFloat {
+        let side = 32
+        let small = image.transformed(by: CGAffineTransform(scaleX: CGFloat(side) / image.extent.width,
+                                                            y: CGFloat(side) / image.extent.height))
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        context.render(small, toBitmap: &pixels, rowBytes: side * 4,
+                       bounds: CGRect(x: 0, y: 0, width: side, height: side), format: .RGBA8, colorSpace: nil)
+        var luma = [CGFloat]()
+        luma.reserveCapacity(side * side)
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            luma.append((0.299 * CGFloat(pixels[index]) + 0.587 * CGFloat(pixels[index + 1]) + 0.114 * CGFloat(pixels[index + 2])) / 255)
+        }
+        luma.sort()
+        return luma[luma.count * 95 / 100] - luma[luma.count * 5 / 100]
     }
 
     private func brightness(of image: CIImage) -> CGFloat {

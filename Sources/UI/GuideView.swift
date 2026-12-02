@@ -550,7 +550,7 @@ struct GuideView: View {
             proposed.protection = protection
             app.propose(proposed)
             advance()
-        case .tryIt: Screen.lockNow()
+        case .tryIt: app.lockScreen()
         case .allSet:
             UserDefaults.standard.set(true, forKey: Self.completedKey)
             app.onSettings?(.main)

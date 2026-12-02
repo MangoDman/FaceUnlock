@@ -1,6 +1,9 @@
 import AppKit
 import CoreGraphics
+import IOKit
+import LocalAuthentication
 import IOKit.pwr_mgt
+import IOKit.ps
 
 enum Screen {
     static var isLocked: Bool {
@@ -20,6 +23,15 @@ enum Screen {
         return ids.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) != 0 && CGDisplayIsAsleep($0) == 0 }
     }
 
+    /// True with the lid shut. Read from the power manager's own state; false on a Mac with no lid.
+    static var lidIsClosed: Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard service != 0 else { return false }
+        defer { IOObjectRelease(service) }
+        let value = IORegistryEntryCreateCFProperty(service, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
+        return (value?.takeRetainedValue() as? Bool) ?? false
+    }
+
     private static func idle(_ type: CGEventType) -> TimeInterval {
         CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type)
     }
@@ -31,11 +43,52 @@ enum Screen {
 
     static var keyboardIdleTime: TimeInterval { idle(.keyDown) }
 
+    /// Key presses so far this session, for counting how many were typed between two moments.
+    static var keyDownCount: Int {
+        Int(CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown))
+    }
+
+    /// Whether Touch ID can be used right now (a Touch ID keyboard that is in reach, or the built-in
+    /// sensor with the lid open).
+    static var touchIDAvailable: Bool {
+        var error: NSError?
+        let context = LAContext()
+        return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+            && context.biometryType == .touchID
+    }
+
     static func lockNow() {
         typealias Lock = @convention(c) () -> Int32
         guard let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
               let symbol = dlsym(handle, "SACLockScreenImmediate") else { return }
         _ = unsafeBitCast(symbol, to: Lock.self)()
+    }
+
+    /// The Mac's own "turn display off when inactive" setting, in minutes, for the power source it is
+    /// on now. 0 is Never. Nil if it can't be read. Read from `pmset`, which reports the same values
+    /// as the Lock Screen settings.
+    static var displaySleepMinutes: Int? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? else { return nil }
+        let pmset = Process()
+        pmset.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        pmset.arguments = ["-g", "custom"]
+        let pipe = Pipe()
+        pmset.standardOutput = pipe
+        pmset.standardError = Pipe()
+        guard (try? pmset.run()) != nil else { return nil }
+        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        pmset.waitUntilExit()
+        // "Battery Power:" and "AC Power:" each start a block of settings.
+        var inBlock = false
+        for line in output.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if text.hasSuffix(":") { inBlock = text.dropLast() == source; continue }
+            if inBlock, text.hasPrefix("displaysleep") {
+                return Int(text.split(whereSeparator: \.isWhitespace).last ?? "")
+            }
+        }
+        return nil
     }
 
     static func declareUserActivity() {
@@ -50,6 +103,8 @@ enum Screen {
 @MainActor
 final class DisplayHold {
     private var assertion = IOPMAssertionID(0)
+
+    var isHolding: Bool { assertion != 0 }
 
     /// Keeps the display on for at most `seconds` from now.
     func hold(for seconds: TimeInterval) {

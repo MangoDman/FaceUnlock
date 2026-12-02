@@ -291,6 +291,12 @@ final class ScannerTests: XCTestCase {
         XCTAssertEqual(run(Array(repeating: (0.8, .confirmed), count: 100), sample: away), .notAttentive)
     }
 
+    func testNobodyThereEndsTheLookEarly() {
+        // 60 frames is 6 s: well before the 8 s limit, but past the 3 s grace.
+        XCTAssertEqual(run(Array(repeating: (nil, .pending), count: 60)), .noFace)
+        XCTAssertEqual(run(Array(repeating: (nil, .pending), count: 20)), .scanning)
+    }
+
     func testOwnerWithProofOfLifeUnlocks() {
         XCTAssertEqual(run([(0.8, .confirmed), (0.8, .confirmed)]), .recognized)
     }
@@ -653,5 +659,240 @@ final class PipelineTests: XCTestCase {
         XCTAssertEqual(order, order.sorted(), "a part is never left and returned to")
         XCTAssertEqual(order.count, GuidePage.allCases.count - 1, "only the welcome has no part")
         XCTAssertEqual(GuidePage.Chapter.allCases.map(\.rawValue), ["Set Up", "Your Choices", "Get to Know It", "Try It"])
+    }
+}
+
+final class WakeGateTests: XCTestCase {
+    func testOneWakeCountsOnce() {
+        var gate = WakeGate()
+        XCTAssertEqual(gate.check(displayIsOn: true, lidIsClosed: false, at: 100), .accepted)
+        XCTAssertEqual(gate.check(displayIsOn: true, lidIsClosed: false, at: 100.4), .repeatOfLastWake)
+        XCTAssertEqual(gate.check(displayIsOn: true, lidIsClosed: false, at: 101.9), .repeatOfLastWake)
+        XCTAssertEqual(gate.check(displayIsOn: true, lidIsClosed: false, at: 103), .accepted)
+    }
+
+    func testDarkWakesAndShutLidsNeverCount() {
+        var gate = WakeGate()
+        XCTAssertEqual(gate.check(displayIsOn: false, lidIsClosed: false, at: 10), .displayOff)
+        XCTAssertEqual(gate.check(displayIsOn: true, lidIsClosed: true, at: 11), .lidClosed)
+        // Ignored notices don't use up the real one that follows.
+        XCTAssertEqual(gate.check(displayIsOn: true, lidIsClosed: false, at: 11.2), .accepted)
+    }
+}
+
+final class PasswordAgeTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 2_000_000)
+
+    func testPasswordIsNeededAfterTheCapEvenWithDailyFaceUnlocks() {
+        var policy = UnlockPolicy()
+        policy.maximumAge = 3 * 86_400
+        policy.authenticated(at: start)
+        policy.faceUnlocked()
+        XCTAssertNil(policy.passwordRequired(at: start.addingTimeInterval(2 * 86_400)))
+        XCTAssertEqual(policy.passwordRequired(at: start.addingTimeInterval(3 * 86_400 + 1)), .tooLong)
+        policy.authenticated(at: start.addingTimeInterval(3 * 86_400 + 5))
+        XCTAssertNil(policy.passwordRequired(at: start.addingTimeInterval(3 * 86_400 + 60)))
+    }
+
+    func testNoCapByDefault() {
+        var policy = UnlockPolicy()
+        policy.authenticated(at: start)
+        XCTAssertNil(policy.passwordRequired(at: start.addingTimeInterval(400 * 86_400)))
+    }
+
+    func testNeverIsTheWeakestChoice() {
+        var never = SecuritySettings(), week = SecuritySettings()
+        week.passwordDays = 7
+        XCTAssertTrue(never.isWeaker(than: week))
+        XCTAssertFalse(week.isWeaker(than: never))
+        never.passwordDays = 0
+        XCTAssertEqual(never.tightened(with: week).passwordDays, 7)
+        XCTAssertEqual(SecuritySettings().tightened(with: SecuritySettings()).passwordDays, 0)
+    }
+
+    func testSettingsSavedBeforeTheCapStillLoad() throws {
+        let old = #"{"timeLimit":30,"failureLimit":4}"#.data(using: .utf8)!
+        let loaded = try JSONDecoder().decode(SecuritySettings.self, from: old)
+        XCTAssertEqual(loaded.timeLimit, 30)
+        XCTAssertEqual(loaded.passwordDays, 0)
+    }
+}
+
+final class DarkFaceTests: XCTestCase {
+    func testADimFaceVisionCanStillReadIsUsable() {
+        var sample = FaceSample(faceCount: 1, brightness: 0.05)
+        sample.quality = 0.27
+        XCTAssertFalse(sample.isTooDark)
+    }
+
+    func testABlackFrameIsTooDark() {
+        var sample = FaceSample(faceCount: 1, brightness: 0.02)
+        sample.quality = 0.04
+        XCTAssertTrue(sample.isTooDark)
+    }
+
+    func testWithoutAQualityScoreBrightnessDecides() {
+        XCTAssertTrue(FaceSample(faceCount: 1, brightness: 0.1).isTooDark)
+        XCTAssertFalse(FaceSample(faceCount: 1, brightness: 0.3).isTooDark)
+    }
+}
+
+final class UnlockMethodTests: XCTestCase {
+    func testSeveralKeysJustBeforeIsAPassword() {
+        XCTAssertEqual(UnlockMethod.guess(byFace: false, keyboardIdle: 0.4, keysTyped: 9), .password)
+    }
+
+    func testNoTypingIsTouchID() {
+        XCTAssertEqual(UnlockMethod.guess(byFace: false, keyboardIdle: 6, keysTyped: 0), .touchID)
+    }
+
+    func testOnePressToWakeTheScreenBeforeTouchIDIsStillTouchID() {
+        XCTAssertEqual(UnlockMethod.guess(byFace: false, keyboardIdle: 0.8, keysTyped: 1), .touchID)
+    }
+
+    func testAPasswordTypedLongAgoIsNotTheWayItOpened() {
+        XCTAssertEqual(UnlockMethod.guess(byFace: false, keyboardIdle: 20, keysTyped: 9), .touchID)
+    }
+
+    func testFaceWinsWhatEverElse() {
+        XCTAssertEqual(UnlockMethod.guess(byFace: true, keyboardIdle: 30, keysTyped: 9), .face)
+    }
+}
+
+final class LightAdvisorTests: XCTestCase {
+    private struct Run {
+        var advisor = LightAdvisor()
+        var level = LightAdvisor.Level.none
+        /// Feeds `sample` every tenth of a second.
+        mutating func feed(_ sample: FaceSample, settled: Bool = true, from start: Double = 0, seconds: Double) {
+            var time = start
+            while time <= start + seconds {
+                level = advisor.observe(sample, exposureSettled: settled, at: time)
+                time += 0.1
+            }
+        }
+    }
+
+    private func face(quality: CGFloat?, brightness: CGFloat = 0.4, contrast: CGFloat = 0.3) -> FaceSample {
+        var sample = FaceSample(faceCount: 1, brightness: brightness)
+        sample.quality = quality
+        sample.contrast = contrast
+        return sample
+    }
+
+    func testNothingIsJudgedWhileTheExposureSettles() {
+        var run = Run()
+        run.feed(FaceSample(faceCount: 0, brightness: 0.15, contrast: 0.05), settled: false, seconds: 2)
+        XCTAssertEqual(run.level, .none)
+    }
+
+    func testPitchDarkLightsItWithoutWaitingForTheExposure() {
+        var run = Run()
+        run.feed(FaceSample(faceCount: 0, brightness: 0.03, contrast: 0.05), settled: false, seconds: 1.3)
+        XCTAssertEqual(run.level, .gentle)
+    }
+
+    func testAFaceSeenWellNeverLightsIt() {
+        var run = Run()
+        run.feed(face(quality: 0.7), seconds: 8)
+        XCTAssertEqual(run.level, .none)
+    }
+
+    func testAFaceSeenWellInADimishPictureNeverLightsIt() {
+        var run = Run()
+        run.feed(face(quality: 0.6, brightness: 0.2, contrast: 0.25), seconds: 8)
+        XCTAssertEqual(run.level, .none)
+    }
+
+    func testAnEmptyBrightRoomNeverLightsIt() {
+        var run = Run()
+        run.advisor.alsoWhenNothingSeen = true
+        run.feed(FaceSample(faceCount: 0, brightness: 0.6, contrast: 0.4), seconds: 8)
+        XCTAssertEqual(run.level, .none)
+    }
+
+    func testAPoorFacePictureLightsItGently() {
+        var run = Run()
+        run.feed(face(quality: 0.05), seconds: 2.5)
+        XCTAssertEqual(run.level, .gentle)
+        XCTAssertEqual(run.advisor.reason, .weakFace)
+    }
+
+    func testADimFlatPictureLightsItGently() {
+        var run = Run()
+        run.feed(FaceSample(faceCount: 0, brightness: 0.12, contrast: 0.05), seconds: 2.5)
+        XCTAssertEqual(run.level, .gentle)
+        XCTAssertEqual(run.advisor.reason, .dim)
+    }
+
+    func testNoFaceInADimishRoomOnlyLightsItWhenAsked() {
+        var off = Run()
+        off.feed(FaceSample(faceCount: 0, brightness: 0.3, contrast: 0.25), seconds: 6)
+        XCTAssertEqual(off.level, .none)
+        var on = Run()
+        on.advisor.alsoWhenNothingSeen = true
+        on.feed(FaceSample(faceCount: 0, brightness: 0.3, contrast: 0.25), seconds: 3.5)
+        XCTAssertEqual(on.level, .gentle)
+    }
+
+    func testALightThatHasNotHelpedIsSteppedUpOnce() {
+        var run = Run()
+        run.feed(face(quality: 0.05), seconds: 2.5)
+        XCTAssertEqual(run.level, .gentle)
+        run.feed(face(quality: 0.05), from: 2.6, seconds: 3)
+        XCTAssertEqual(run.level, .strong)
+    }
+
+    func testAFaceThatMatchedIsSeenWhateverItLooksLike() {
+        var run = Run()
+        run.feed(face(quality: 0.05), seconds: 2.5)
+        XCTAssertEqual(run.level, .gentle)
+        // Matched: the light that is on stays gentle, however dim the picture still is.
+        var time = 2.6
+        while time <= 7 {
+            run.level = run.advisor.observe(face(quality: 0.05, brightness: 0.05, contrast: 0.1), exposureSettled: true, identified: true, at: time)
+            time += 0.1
+        }
+        XCTAssertEqual(run.level, .gentle)
+    }
+
+    func testAFaceScoringOkayIsLeftAlone() {
+        var run = Run()
+        run.feed(face(quality: 0.27, brightness: 0.4), seconds: 6)
+        XCTAssertEqual(run.level, .none)
+    }
+
+    func testALightThatHelpedIsLeftAlone() {
+        var run = Run()
+        run.feed(face(quality: 0.05), seconds: 2.5)
+        run.feed(face(quality: 0.7), from: 2.6, seconds: 4)
+        XCTAssertEqual(run.level, .gentle)
+    }
+
+    func testTroubleThatPassesQuicklyIsIgnored() {
+        var run = Run()
+        run.feed(face(quality: 0.7), seconds: 1.5)
+        run.feed(face(quality: 0.05), from: 1.6, seconds: 0.5)
+        run.feed(face(quality: 0.7), from: 2.2, seconds: 3)
+        XCTAssertEqual(run.level, .none)
+    }
+}
+
+final class DisplaySleepPlanTests: XCTestCase {
+    func testHoldsForWhatIsLeftOfTheMacsOwnTimer() {
+        XCTAssertEqual(DisplaySleepPlan.hold(settingMinutes: 5, idle: 100), 200)
+    }
+
+    func testNothingIsHeldIfTheTimerWouldAlreadyHaveRunOut() {
+        XCTAssertNil(DisplaySleepPlan.hold(settingMinutes: 2, idle: 120))
+        XCTAssertNil(DisplaySleepPlan.hold(settingMinutes: 2, idle: 118))
+    }
+
+    func testNeverIsHeldForALimitedTime() {
+        XCTAssertEqual(DisplaySleepPlan.hold(settingMinutes: 0, idle: 500), DisplaySleepPlan.neverLimit)
+    }
+
+    func testAnUnknownSettingHoldsNothing() {
+        XCTAssertNil(DisplaySleepPlan.hold(settingMinutes: nil, idle: 10))
     }
 }

@@ -653,6 +653,11 @@ struct SettingsView: View {
                 Text("While sitting locked").tag(UnlockPolicy.Window.inactivity)
                 Text("Since last password").tag(UnlockPolicy.Window.strict)
             }
+            Picker("Always require password after", selection: guarded(\.passwordDays)) {
+                ForEach(SecuritySettings.passwordDayChoices, id: \.self) { days in
+                    Text(days == 0 ? "Never" : days == 1 ? "1 day" : "\(days) days").tag(days)
+                }
+            }
             Picker("Unrecognized attempts allowed", selection: guarded(\.failureLimit)) {
                 ForEach([3, 4, 5], id: \.self) { Text("\($0)").tag($0) }
             }
@@ -666,7 +671,7 @@ struct SettingsView: View {
         } header: {
             Text("Require Password")
         } footer: {
-            footer("A shorter time is safer. A longer one asks for your password less often.")
+            footer("A shorter time is safer. A longer one asks for your password less often. “Always require” is a cap on top: after that many days your password is needed even if your face works every day, as Face ID does.")
         }
 
         Section {
@@ -747,6 +752,15 @@ struct SettingsView: View {
 
         Section {
             toggle("Show Animation While Unlocking", "sparkles", $app.showsNotch)
+            toggle("Light Up Dark Rooms", "light.max", $app.lightsDarkRooms)
+            if app.lightsDarkRooms {
+                Picker(selection: $app.lightStrength) {
+                    ForEach(AppModel.LightStrength.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    RowLabel("Light Strength", "sun.max")
+                }
+                toggle("Also When No Face Can Be Seen", "eye.slash", $app.lightsWhenNothingSeen)
+            }
             Picker(selection: $app.notchFollowsPointer) {
                 Text("Built-in Display").tag(false)
                 Text("Display with Pointer").tag(true)
@@ -797,7 +811,11 @@ struct SettingsView: View {
         Section("See Them Now") {
             preview("Face Unlock Paused", "lock.fill", .paused)
             preview("Unrecognized Attempts", "person.crop.circle.badge.exclamationmark", .attempts)
-            preview("Stepped Away", "figure.walk.departure", .walkAway)
+            preview("Locking in 5 Seconds", "figure.walk.departure", .walkAway)
+            preview("Touch ID Unlock", "touchid", .touchID)
+            preview("Password Unlock", "ellipsis", .passwordUnlock)
+            preview("Lid Closed, with Touch ID", "laptopcomputer", .noCamera)
+            preview("Lid Closed, Password Only", "keyboard", .noTouchID)
             preview("Unlock Animation", "lock.open", .unlock)
             preview("Not Recognized", "xmark.circle", .failure)
         }

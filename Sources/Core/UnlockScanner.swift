@@ -38,6 +38,9 @@ struct UnlockScanner {
         /// How long a face may keep failing to match before the scan gives up.
         var wrongFaceGrace: TimeInterval = 2.5
         var timeout: TimeInterval = 8
+        /// How long to wait for any face at all. Face ID looks for an attentive face first and
+        /// does nothing more when there isn't one; so does this.
+        var noFaceGrace: TimeInterval = 3
     }
 
     /// What the liveness analyzer currently says.
@@ -92,7 +95,9 @@ struct UnlockScanner {
             mismatchStart = nil
             if lostSince == nil { lostSince = time }
             if time - (lostSince ?? time) > 0.7 { forgetFace() }
-            return timedOut ? finalOutcome : .scanning
+            // Nobody has come into view yet.
+            let nobody = !sawFace && time - (start ?? time) >= rules.noFaceGrace
+            return timedOut || nobody ? finalOutcome : .scanning
         }
         sawFace = true
         lostSince = nil

@@ -12,7 +12,7 @@ struct UnlockPolicy: Equatable {
     }
 
     enum Reason: Equatable {
-        case afterLaunch, timedOut, tooManyAttempts, typingFailed
+        case afterLaunch, timedOut, tooManyAttempts, typingFailed, tooLong
 
         var message: String {
             switch self {
@@ -20,6 +20,7 @@ struct UnlockPolicy: Equatable {
             case .timedOut: "Time limit passed. Use Touch ID or your password."
             case .tooManyAttempts: "Too many attempts. Use Touch ID or your password."
             case .typingFailed: "Automatic unlock failed. Check your saved password."
+            case .tooLong: "It has been a while. Use Touch ID or your password."
             }
         }
     }
@@ -32,6 +33,10 @@ struct UnlockPolicy: Equatable {
     var timeout = TimeInterval(defaultTimeLimit * 60)
     /// Never more than five, as with Face ID.
     var maximumFailures = 5
+
+    /// However often the face is used, the password is needed again this long after the last one.
+    /// `nil` for no such limit.
+    var maximumAge: TimeInterval?
 
     var window: Window = .inactivity
     private(set) var lastAuthentication: Date?
@@ -72,6 +77,7 @@ struct UnlockPolicy: Equatable {
         if typingFailed { return .typingFailed }
         guard let lastAuthentication else { return .afterLaunch }
         if failures >= maximumFailures { return .tooManyAttempts }
+        if let maximumAge, now.timeIntervalSince(lastAuthentication) >= maximumAge { return .tooLong }
         let start: Date? = window == .strict ? lastAuthentication : lockedSince
         if let start, now.timeIntervalSince(start) >= timeout { return .timedOut }
         return nil

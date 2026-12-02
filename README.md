@@ -48,8 +48,13 @@
 | **Every Mac** | Notch, Dynamic Island, or a floating pill where there is neither. |
 | **Liveness checks** | Glare and device-frame detection, a blink or head depth, and an optional random head turn. |
 | **Appearances** | Separate scans for glasses, a hat and one alternate look, and it keeps up with you over time. |
-| **Touch ID still decides** | Password or Touch ID after a restart, a time limit or too many attempts. |
-| **Presence** | Lock when you leave, and keep the display awake while you’re looking. |
+| **Touch ID still decides** | Password or Touch ID after a restart, a time limit, too many attempts, or (if you choose) a number of days. |
+| **Looks when you arrive** | Open the lid or lock the Mac and the shape appears by itself and looks for you. One look per wake, and it hides if nobody is there. |
+| **Works in the dark** | If the camera can’t see your face, a soft white light flows out from the shape and stays until you’re in. |
+| **Touch ID and password too** | Open the Mac with either and the same ring turns into the tick. |
+| **No camera, no problem** | With the lid shut it points you to Touch ID or your password. |
+| **Presence** | Lock when you leave, with a five-second countdown ring, and keep the display awake while you’re looking. |
+| **Lock screen stays lit** | After a lock the display stays on for as long as your Mac’s own setting allows, instead of going black in seconds. |
 | **Private** | No network requests. Face data is encrypted numbers, never pictures. |
 
 ## How it looks
@@ -60,12 +65,34 @@
 |:---:|:---:|
 | <img src="Screenshots/readme/unlock-compact.gif" width="400" alt="Compact unlock animation"> | <img src="Screenshots/readme/unlock-pill.gif" width="400" alt="Pill unlock animation"> |
 
+### In the dark
+
+If the camera can’t see your face properly (a poor picture of it, a dim flat picture, or, if you ask, no face at all), a soft white light flows out from the shape across the top of the screen. It follows the shape’s outline, drifts and thins away with no edge, and stays on until you’re in, through any failed tries. A face that is seen well never lights it. If the first light doesn’t help, it steps up once.
+
+| Compact | Pill |
+|:---:|:---:|
+| <img src="Screenshots/readme/halo-compact.gif" width="400" alt="A soft white light flowing out from the compact bar in a dark room"> | <img src="Screenshots/readme/halo-pill.gif" width="400" alt="A soft white light flowing out from the pill in a dark room"> |
+
+Switch it off, choose Comfort, Balanced or Reliable, or let it also light when no face can be seen in **Settings → Appearance**.
+
+### Touch ID, your password and the countdown
+
+Open the Mac with Touch ID or your password and the shape carries on in the same ring: the fingerprint, or four password dots, spreads out to the ring, which closes into the tick. When you walk off, an open padlock sits in a ring that fills over the five seconds before the Mac locks.
+
+| Touch ID | Password | Locking in 5 seconds |
+|:---:|:---:|:---:|
+| <img src="Screenshots/readme/touchid-tick.gif" width="250" alt="A fingerprint spreading out to the ring, which turns into a tick"> | <img src="Screenshots/readme/password-tick.gif" width="250" alt="Four password dots spreading out to the ring, which turns into a tick"> | <img src="Screenshots/readme/locking-countdown.gif" width="250" alt="An open padlock in a ring that fills over five seconds"> |
+
 ### Every moment
 
-The face shows you what to do, and each message has its own animated icon. Left to right: Notch, Pill and Compact.
+The face shows you what to do, and each message has its own animated icon. Compact first, then Pill.
 
 <p align="center">
-  <img src="Screenshots/readme/animations.gif" width="900" alt="The notch, pill and compact styles playing every message side by side: looking, head turns, recognized, refusals, password required, walking away, unrecognized attempts, keychain and paused">
+  <img src="Screenshots/readme/moments-compact.png" width="900" alt="Every moment in the compact style: locked, looking, turn your head, recognized, not recognized, password required, unrecognized attempts, paused, locking in five seconds, lid closed, Touch ID and password">
+</p>
+
+<p align="center">
+  <img src="Screenshots/readme/moments-pill.png" width="900" alt="Every moment in the pill style">
 </p>
 
 ### Styles
@@ -130,10 +157,10 @@ If anything goes wrong, use your password or Touch ID as usual. **Settings → A
 |---|---|
 | Permissions | Everything FaceUnlock needs, with a tick or a button for each |
 | General | Status, open at login, licences, support, detailed log |
-| Appearance | Style, preview as another Mac, which display, setup guide |
+| Appearance | Style, preview as another Mac, which display, light for dark rooms (strength, and when no face can be seen), setup guide |
 | Face Unlock & Password | Password, appearances, the main switch, Test Recognition |
 | Security | Standard, High or Maximum; attention, solitude, matching |
-| Lock & Presence | Time limit (5 minutes to 3 hours), attempts, lock when you leave |
+| Lock & Presence | Time limit (5 minutes to 3 hours), password at least every few days, attempts, lock when you leave |
 | Alerts & Sounds | Sounds, haptics, where alerts appear |
 | Activity | Recent unlocks and refused attempts |
 | Privacy | Automatic face updates, Reset FaceUnlock |
@@ -151,14 +178,17 @@ What you’ll see, and why:
 | Situation | Result |
 |---|---|
 | You wake the locked Mac and look at it | Recognized, tick, unlocked |
-| Just locked | Waits for a wake or new input |
+| You open the lid, or lock the Mac and then wake it | The shape appears by itself and looks once. If nobody is there it hides, and the display can sleep |
+| Just locked by you (Control-Command-Q, the menu bar button) | Shows “Locked” and waits for a wake, or for you to be still a moment and then move |
+| The camera can’t see your face (dim room, shadows) | A soft light flows out from the shape and stays until you’re in |
+| You open the Mac with Touch ID or your password | The same ring: fingerprint or dots spread out and turn into the tick |
 | Another face, or a detected spoof | Refused. 5 of these (or 3 or 4, your choice) require your password |
 | Your face, but no blink or head turn | Point at the notch to retry. Each try counts towards the limit |
 | App just launched, time limit passed (45 minutes by default), or typing failed | Password or Touch ID required |
 | You lower a protection setting | Touch ID or your password is asked for first |
 | Attempts refused while locked | Reported after you unlock |
-| Lock When You Leave is on and you walk off | 5-second warning, then it locks |
-| Lid closed | Does nothing |
+| Lock When You Leave is on and you walk off | An open padlock in a ring counts five seconds, then it locks and the lock screen stays lit as your Mac’s setting says |
+| Lid closed (external display) | No camera: the shape points to Touch ID or your password, or asks for the password if Touch ID can’t be used |
 
 ## Security and privacy
 
@@ -228,7 +258,7 @@ Effects timed to the animations play with trackpad haptics on the same beats. Th
 | `Sources/Core` | Unlock rules, security settings, setup state machine, matching (unit tested) |
 | `Sources/Vision` | Camera, face landmarks, embedding |
 | `Sources/Liveness` | Glare, device-frame, head-depth and blink checks |
-| `Sources/System` | Keychain, lock screen, notifications, activity log |
+| `Sources/System` | Keychain, lock screen, display, notifications, activity log |
 | `Sources/UI` | Setup, settings, glyph animations, notch panel |
 | `Models` | SFace ([OpenCV Zoo](https://huggingface.co/opencv/face_recognition_sface), Apache-2.0), converted by `Tools/convert_sface.py`. An optional anti-spoofing model is [not included](ThirdParty/NOTICES.md) |
 | `Tests` | Unit tests |
@@ -238,9 +268,9 @@ The website’s source is kept separately.
 
 ## Status
 
-**Confirmed** on one MacBook Pro, macOS 27.0.1: recognition, real lock-screen unlocks with the liveness, typing and animation code, and (1.9.1) the face setup scan, including one with glasses.
+**Confirmed** on one MacBook Pro, macOS 27.0.1: recognition, real lock-screen unlocks with the liveness, typing and animation code, the face setup scan (including one with glasses), the dark-room light (lit, kept on through retries, gone at unlock), the Touch ID and password ticks, lock-when-you-leave with its countdown, and the lock screen staying lit after a lock.
 
-**Not confirmed:** photo and video attempts against the liveness checks (tested on simulated data only), the Maximum challenge, hat scans, another person, dim light, lock-when-you-leave, a real time-limit expiry, Intel Macs, and Macs without a notch or with a Dynamic Island. Masks are not supported.
+**Not confirmed:** photo and video attempts against the liveness checks (tested on simulated data only), the Maximum challenge, hat scans, another person, a real time-limit expiry, the card shown with the lid shut (with or without a Touch ID keyboard), the extra-bright step of the dark-room light on displays that can show brighter-than-white, Intel Macs, and Macs without a notch or with a Dynamic Island. Masks are not supported.
 
 ## Credits and licence
 

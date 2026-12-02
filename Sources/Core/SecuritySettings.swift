@@ -14,6 +14,31 @@ struct SecuritySettings: Codable, Equatable {
     var failureLimit = 5
     var window = UnlockPolicy.Window.inactivity
     var adaptsToFace = true
+    /// Days after which the password is needed even if the face works every day. 0 for never.
+    var passwordDays = 0
+
+    static let passwordDayChoices = [0, 1, 2, 3, 7, 14, 30]
+
+    init() {}
+
+    /// Settings saved by an earlier version have no `passwordDays`.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let fresh = SecuritySettings()
+        protection = try values.decodeIfPresent(AppModel.Protection.self, forKey: .protection) ?? fresh.protection
+        strictness = try values.decodeIfPresent(AppModel.Strictness.self, forKey: .strictness) ?? fresh.strictness
+        requiresAttention = try values.decodeIfPresent(Bool.self, forKey: .requiresAttention) ?? fresh.requiresAttention
+        requiresSolitude = try values.decodeIfPresent(Bool.self, forKey: .requiresSolitude) ?? fresh.requiresSolitude
+        usesSpoofModel = try values.decodeIfPresent(Bool.self, forKey: .usesSpoofModel) ?? fresh.usesSpoofModel
+        timeLimit = try values.decodeIfPresent(Int.self, forKey: .timeLimit) ?? fresh.timeLimit
+        failureLimit = try values.decodeIfPresent(Int.self, forKey: .failureLimit) ?? fresh.failureLimit
+        window = try values.decodeIfPresent(UnlockPolicy.Window.self, forKey: .window) ?? fresh.window
+        adaptsToFace = try values.decodeIfPresent(Bool.self, forKey: .adaptsToFace) ?? fresh.adaptsToFace
+        passwordDays = try values.decodeIfPresent(Int.self, forKey: .passwordDays) ?? 0
+    }
+
+    /// Zero means no limit, which is the longest.
+    private static func span(_ days: Int) -> Int { days <= 0 ? .max : days }
 
     private static func rank(_ protection: AppModel.Protection) -> Int {
         AppModel.Protection.allCases.firstIndex(of: protection) ?? 0
@@ -28,6 +53,7 @@ struct SecuritySettings: Codable, Equatable {
             || (!usesSpoofModel && other.usesSpoofModel)
             || timeLimit > other.timeLimit
             || failureLimit > other.failureLimit
+            || Self.span(passwordDays) > Self.span(other.passwordDays)
             || (window == .inactivity && other.window == .strict)
             // Learning adds ways of looking that will be accepted.
             || (adaptsToFace && !other.adaptsToFace)
@@ -43,6 +69,8 @@ struct SecuritySettings: Codable, Equatable {
         result.usesSpoofModel = usesSpoofModel || other.usesSpoofModel
         result.timeLimit = min(timeLimit, other.timeLimit)
         result.failureLimit = min(failureLimit, other.failureLimit)
+        let days = min(Self.span(passwordDays), Self.span(other.passwordDays))
+        result.passwordDays = days == .max ? 0 : days
         if other.window == .strict { result.window = .strict }
         result.adaptsToFace = adaptsToFace && other.adaptsToFace
         return result

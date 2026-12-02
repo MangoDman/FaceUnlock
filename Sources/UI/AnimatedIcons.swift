@@ -81,50 +81,136 @@ struct RefusedFace: View {
     }
 }
 
-/// Someone walking out through the door.
-struct WalkingIcon: View {
+/// An open padlock inside a ring that fills over the five seconds before the Mac locks. The
+/// padlock stays as it is; only the ring moves.
+struct CountdownLockIcon: View {
+    var frozenAt: Double?
+    /// A given moment to draw, for the moving pictures made from it.
+    var time: Double?
+    /// How long the countdown takes.
+    static let seconds = 5.0
+
+    var body: some View {
+        Group {
+            if let time { drawing(at: time) } else { Clock(frozenAt: frozenAt, still: 2.4) { drawing(at: $0) } }
+        }
+        .accessibilityLabel("Locking")
+    }
+
+    private func drawing(at t: Double) -> some View {
+        Canvas { context, size in
+            let s = min(size.width, size.height)
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            let width = s * 0.062
+            let radius = s / 2 - width * 0.9
+            let progress = min(max(t / Self.seconds, 0), 1)
+
+            // The ring: a dim track, and the part that has gone filled in blue. No glow.
+            context.stroke(Path(ellipseIn: CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)),
+                           with: .color(Color(red: 0.21, green: 0.24, blue: 0.3)), lineWidth: width)
+            if progress > 0 {
+                var done = Path()
+                done.addArc(center: c, radius: radius, startAngle: .degrees(-90),
+                            endAngle: .degrees(-90 + 360 * progress), clockwise: false)
+                context.stroke(done, with: .color(Theme.glow), style: StrokeStyle(lineWidth: width, lineCap: .round))
+            }
+
+            // The open padlock, drawn as an outline: a body with a keyhole, and a shackle whose
+            // right end hangs free above it.
+            // Full colour, the same blue as the Touch ID mark.
+            context.drawLayer { lock in
+                let line = s * 0.036
+                let style = StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
+                let w = s * 0.36, h = s * 0.265
+                let body = CGRect(x: c.x - w / 2, y: c.y - h / 2 + s * 0.09, width: w, height: h)
+                lock.stroke(Path(roundedRect: body, cornerRadius: s * 0.05, style: .continuous), with: .color(Theme.glow), style: style)
+                var shackle = Path()
+                let leg = c.x - w * 0.27, topY = body.minY
+                shackle.move(to: CGPoint(x: leg, y: topY))
+                shackle.addLine(to: CGPoint(x: leg, y: topY - s * 0.075))
+                shackle.addArc(center: CGPoint(x: c.x, y: topY - s * 0.075), radius: w * 0.27,
+                               startAngle: .degrees(180), endAngle: .degrees(-8), clockwise: false)
+                lock.stroke(shackle, with: .color(Theme.glow), style: style)
+                // The keyhole.
+                let hole = CGPoint(x: c.x, y: body.midY - s * 0.005)
+                lock.fill(Path(ellipseIn: CGRect(x: hole.x - s * 0.026, y: hole.y - s * 0.03, width: s * 0.052, height: s * 0.052)),
+                             with: .color(Theme.glow))
+                lock.fill(Path(roundedRect: CGRect(x: hole.x - s * 0.013, y: hole.y + s * 0.005, width: s * 0.026, height: s * 0.05),
+                                  cornerRadius: s * 0.012), with: .color(Theme.glow))
+            }
+        }
+    }
+
+}
+
+/// The title of the countdown card, counting down with the ring.
+struct CountdownTitle: View {
+    var frozenAt: Double?
+    @State private var start = Date.now
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
+            let t = frozenAt ?? timeline.date.timeIntervalSince(start)
+            let left = max(1, Int(ceil(CountdownLockIcon.seconds - t)))
+            Text("Locking in \(left) \(left == 1 ? "Second" : "Seconds")")
+                .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                .lineLimit(1).contentTransition(.numericText())
+        }
+    }
+}
+
+/// Four password dots in a ring, filling one after another as if being typed.
+struct PasswordIcon: View {
     var frozenAt: Double?
 
     var body: some View {
-        Clock(frozenAt: frozenAt, still: 0.55) { t in
-            Canvas { context, size in
-                let s = min(size.width, size.height)
-                let origin = CGPoint(x: (size.width - s) / 2, y: (size.height - s) / 2)
-                func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: origin.x + x * s, y: origin.y + y * s) }
-                let style = StrokeStyle(lineWidth: s * 0.085, lineCap: .round, lineJoin: .round)
-                func line(_ points: [CGPoint], _ shading: GraphicsContext.Shading, in c: GraphicsContext) {
-                    var path = Path()
-                    path.addLines(points)
-                    c.stroke(path, with: shading, style: style)
+        Clock(frozenAt: frozenAt, still: 1.6) { t in
+            let pulse = 0.5 - 0.5 * cos(t / 1.035 * 2 * .pi)
+            GeometryReader { space in
+                let s = min(space.size.width, space.size.height)
+                let width = s * 0.071
+                ZStack {
+                    Circle().inset(by: width / 2).stroke(Theme.deep.mix(with: Theme.glow, by: pulse), lineWidth: width)
+                    HStack(spacing: s * 0.075) {
+                        ForEach(0..<4, id: \.self) { dot in
+                            // Each dot fills a beat after the one before; they all empty and start again.
+                            let phase = (t / 2.4 - Double(dot) * 0.11).truncatingRemainder(dividingBy: 1)
+                            let filled = phase < 0 ? 0 : ramp(phase, 0, 0.1) * (1 - ramp(phase, 0.75, 0.9))
+                            Circle().fill(Theme.glow.opacity(0.3 + 0.7 * Double(filled)))
+                                .frame(width: s * 0.085, height: s * 0.085)
+                        }
+                    }
                 }
-                let ink = GraphicsContext.Shading.color(Theme.glow)
-                // The door frame.
-                line([p(0.14, 0.08), p(0.14, 0.94)], ink, in: context)
-
-                // Across, fading as it leaves, then back at the door.
-                let trip = t.truncatingRemainder(dividingBy: 2.4) / 2.4
-                var walker = context
-                walker.opacity = Double(min(ramp(trip, 0, 0.12), 1 - ramp(trip, 0.85, 1)))
-                let x = 0.44 + 0.34 * CGFloat(trip)
-                let step = sin(t * 2 * .pi / 0.8)
-                let bob = CGFloat(abs(cos(t * 2 * .pi / 0.8))) * 0.025
-                let hip = p(x, 0.58 - bob), shoulder = p(x + 0.04, 0.33 - bob)
-                walker.fill(Path(ellipseIn: CGRect(x: p(x + 0.07, 0).x - s * 0.085, y: p(0, 0.07 - bob).y,
-                                                   width: s * 0.17, height: s * 0.17)), with: ink)
-                line([shoulder, hip], ink, in: walker)
-                func limb(from: CGPoint, angle: CGFloat, bend: CGFloat, length: CGFloat) {
-                    let middle = CGPoint(x: from.x + sin(angle) * length * s, y: from.y + cos(angle) * length * s)
-                    let end = CGPoint(x: middle.x + sin(angle + bend) * length * s, y: middle.y + cos(angle + bend) * length * s)
-                    line([from, middle, end], ink, in: walker)
-                }
-                for side in [1.0, -1.0] {
-                    let swing = CGFloat(step * side)
-                    limb(from: hip, angle: swing * 0.6, bend: -0.25 - max(-swing, 0) * 0.5, length: 0.18)
-                    limb(from: shoulder, angle: -swing * 0.7, bend: 0.7, length: 0.13)
-                }
+                .frame(width: s, height: s)
+                .frame(width: space.size.width, height: space.size.height)
             }
         }
-        .accessibilityLabel("Walking away")
+        .accessibilityLabel("Password")
+    }
+}
+
+/// The Touch ID mark in a ring, breathing: what to use when there is no camera to look with.
+struct TouchIDIcon: View {
+    var frozenAt: Double?
+
+    var body: some View {
+        Clock(frozenAt: frozenAt, still: 0.3) { t in
+            let pulse = 0.5 - 0.5 * cos(t / 1.035 * 2 * .pi)
+            GeometryReader { space in
+                let s = min(space.size.width, space.size.height)
+                let width = s * 0.071
+                ZStack {
+                    Circle().inset(by: width / 2).stroke(Theme.deep.mix(with: Theme.glow, by: pulse), lineWidth: width)
+                    Image(systemName: "touchid")
+                        .font(.system(size: s * 0.42, weight: .regular))
+                        .foregroundStyle(Theme.deep.mix(with: Theme.glow, by: 0.4 + 0.6 * pulse))
+                        .scaleEffect(1 + 0.04 * pulse)
+                }
+                .frame(width: s, height: s)
+                .frame(width: space.size.width, height: space.size.height)
+            }
+        }
+        .accessibilityLabel("Touch ID")
     }
 }
 
@@ -213,7 +299,9 @@ struct NoticeIcon: View {
     var body: some View {
         Group {
             switch symbol {
-            case "figure.walk.departure": WalkingIcon(frozenAt: frozenAt)
+            case "lock.countdown": CountdownLockIcon(frozenAt: frozenAt)
+            case "touchid": TouchIDIcon(frozenAt: frozenAt)
+            case "password.dots": PasswordIcon(frozenAt: frozenAt)
             case "person.crop.circle.badge.exclamationmark": AttemptsIcon(frozenAt: frozenAt)
             case "key.fill": KeyIcon(frozenAt: frozenAt)
             case "lock.fill": LockIcon(colour: Theme.glow, frozenAt: frozenAt)

@@ -3,6 +3,8 @@ import AVFoundation
 import CoreImage
 import LocalAuthentication
 import Observation
+import SwiftUI
+import os
 import ServiceManagement
 
 /// Settings, enrollment and the lock-screen loop.
@@ -79,7 +81,7 @@ final class AppModel {
     private var alertsInNotch: Bool { alertStyle != .notificationCenter }
     private var alertsInCenter: Bool { alertStyle != .notch }
 
-    enum Preview: CaseIterable { case unlock, paused, attempts, walkAway, success, failure }
+    enum Preview: CaseIterable { case unlock, paused, attempts, walkAway, success, failure, touchID, passwordUnlock, noCamera, noTouchID }
 
     /// Shows what an alert looks like, without changing anything.
     func preview(_ kind: Preview) {
@@ -101,8 +103,16 @@ final class AppModel {
             notch.show(.prompt(title: "Face Unlock Paused", message: UnlockPolicy.Reason.timedOut.message), for: 8)
         case .attempts: showAttempts(2)
         case .walkAway:
-            notch.show(.notice(symbol: "figure.walk.departure", title: "Locking in 5 Seconds",
-                               message: "You’ve stepped away. Move the pointer to stay."), for: 4)
+            notch.show(.notice(symbol: "lock.countdown", title: "Locking in 5 Seconds",
+                               message: "You’ve stepped away. Move the pointer to stay."), for: 5.4)
+        case .touchID:
+            notch.showTouchID()
+        case .passwordUnlock:
+            notch.showAuth(.password)
+        case .noCamera:
+            showTouchHint(preview: true, touchID: true)
+        case .noTouchID:
+            showTouchHint(preview: true, touchID: false)
         case .success:
             notch.show(.success(nil), for: 2)
         case .failure:
@@ -126,6 +136,24 @@ final class AppModel {
     var previewKind: ScreenKind?
     var showsNotch = UserDefaults.standard.object(forKey: "showsNotch") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsNotch, forKey: "showsNotch") }
+    }
+    /// A white halo round the shape when the room is too dark to see a face well.
+    var lightsDarkRooms = UserDefaults.standard.object(forKey: "lightsDarkRooms") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(lightsDarkRooms, forKey: "lightsDarkRooms") }
+    }
+    /// Light off the screen when the camera can't see a face at all, as well as when it sees one badly.
+    var lightsWhenNothingSeen = UserDefaults.standard.bool(forKey: "lightsWhenNothingSeen") {
+        didSet { UserDefaults.standard.set(lightsWhenNothingSeen, forKey: "lightsWhenNothingSeen") }
+    }
+    /// How strong the light may get.
+    enum LightStrength: Int, CaseIterable, Identifiable {
+        case comfort, balanced, reliable
+        var id: Int { rawValue }
+        var title: String { ["Comfort", "Balanced", "Reliable"][rawValue] }
+        var scale: Double { [0.6, 0.85, 1.0][rawValue] }
+    }
+    var lightStrength = LightStrength(rawValue: UserDefaults.standard.object(forKey: "lightStrength") as? Int ?? 1) ?? .balanced {
+        didSet { UserDefaults.standard.set(lightStrength.rawValue, forKey: "lightStrength") }
     }
     var reportsAttempts = UserDefaults.standard.object(forKey: "reportsAttempts") as? Bool ?? true {
         didSet { UserDefaults.standard.set(reportsAttempts, forKey: "reportsAttempts") }
@@ -175,6 +203,7 @@ final class AppModel {
         policy.window = window
         policy.timeout = TimeInterval(min(max(timeLimit, 5), 180) * 60)
         policy.maximumFailures = min(max(failureLimit, 1), 5)
+        policy.maximumAge = security.passwordDays > 0 ? TimeInterval(security.passwordDays) * 86_400 : nil
         refresh()
         syncNotifications()
     }
@@ -290,6 +319,8 @@ final class AppModel {
     private var policy = UnlockPolicy()
     private var screen = LockTracker()
     private let display = DisplayHold()
+    /// Keeps the display on after a lock FaceUnlock made itself, for as long as macOS's own setting says.
+    private let lockHold = DisplayHold()
 
     private var scanTask: Task<Void, Never>?
     private var cameraOwner: UUID?
@@ -298,6 +329,18 @@ final class AppModel {
     private var monitorLoop: Task<Void, Never>?
     private var attempt: Task<Void, Never>?
     private var wakePending = false
+    @ObservationIgnored private var wakeGate = WakeGate()
+    /// The room has been found too dark to see a face in during this stay at the lock screen, so
+    /// the light comes up with the next look at once, and stays until the Mac is opened.
+    @ObservationIgnored private var roomIsDark = false
+    /// Counts every lock and unlock, so a check made after typing can tell that the screen was
+    /// opened and locked again in the meantime, which is not a failure to type.
+    @ObservationIgnored private var lockSession = 0
+    /// How many times the display has been woken again after macOS blacked it out at the lock screen.
+    @ObservationIgnored private var displayWakes = 0
+    /// Key presses so far when the screen locked, to tell how many were typed on the lock screen.
+    @ObservationIgnored private var keyCountAtLock = 0
+    @ObservationIgnored private var lockedAtUptime: TimeInterval = 0
     private var asleep = false
     private var typedAt: Date?
     private var promptedFor: UnlockPolicy.Reason?
@@ -322,6 +365,7 @@ final class AppModel {
         policy.window = window
         policy.timeout = TimeInterval(min(max(timeLimit, 5), 180) * 60)
         policy.maximumFailures = min(max(failureLimit, 1), 5)
+        policy.maximumAge = security.passwordDays > 0 ? TimeInterval(security.passwordDays) * 86_400 : nil
         // Never write over choices that couldn't be read.
         if !SecurityStore.needsPermission { SecurityStore.save(security) }
         screen = LockTracker()
@@ -373,8 +417,26 @@ final class AppModel {
         }
         observeWorkspace(NSWorkspace.screensDidWakeNotification) { $0.woke("display woke") }
         observeWorkspace(NSWorkspace.didWakeNotification) { $0.woke("Mac woke") }
+        // macOS may turn the display off at the lock screen on its own account; if the setting says it
+        // should still be on, bring it back (a few times at most).
+        observeWorkspace(NSWorkspace.screensDidSleepNotification) { model in
+            // The display goes off first when the Mac is put to sleep too (Apple menu, lid), so look
+            // again a moment later: only a display that is off while the Mac stays awake is brought back.
+            Task { @MainActor [weak model] in
+                try? await Task.sleep(for: .seconds(1.2))
+                guard let model, model.lockHold.isHolding, Screen.isLocked, !model.asleep, !Screen.lidIsClosed,
+                      model.displayWakes < 3, !Screen.builtInDisplayIsActive,
+                      ProcessInfo.processInfo.systemUptime - model.lockedAtUptime < 20 else { return }
+                model.displayWakes += 1
+                EventLog.write("The display went off at the lock screen; bringing it back (\(model.displayWakes))")
+                Screen.declareUserActivity()
+            }
+        }
         observeWorkspace(NSWorkspace.willSleepNotification) {
             $0.asleep = true
+            $0.lockHold.release()
+            $0.notch.state.lit = false
+            $0.notch.state.boostedAt = nil
             $0.attempt?.cancel()
         }
 
@@ -449,7 +511,8 @@ final class AppModel {
 
     /// Runs the camera until `handle` returns false, the task is cancelled or `timeout` passes,
     /// then switches it off. One consumer at a time: starting a new one ends the previous one.
-    func watch(liveness: Bool = false, spoofScore: Bool = false, timeout: TimeInterval? = nil,
+    func watch(liveness: Bool = false, spoofScore: Bool = false, light: Bool = false, timeout: TimeInterval? = nil,
+               firstFrameWithin: TimeInterval? = nil,
                _ handle: (FaceAnalyzer.Result, [Float]?, TimeInterval) -> Bool) async {
         cameraFeed?.finish()
         let (stream, feed) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingNewest(1))
@@ -457,8 +520,10 @@ final class AppModel {
         cameraOwner = owner
         cameraFeed = feed
         let analyzer = analyzer, embedder = embedder
+        let gotFrame = OSAllocatedUnfairLock(initialState: false)
         camera.start { pixels, time in
-            let result = analyzer.analyze(pixels, liveness: liveness, spoofScore: spoofScore)
+            gotFrame.withLock { $0 = true }
+            let result = analyzer.analyze(pixels, liveness: liveness, spoofScore: spoofScore, light: light)
             let vector = result.points.flatMap { embedder?.embedding(for: pixels, points: $0) }
             feed.yield((result, vector, time))
         }
@@ -469,8 +534,16 @@ final class AppModel {
                 if !Task.isCancelled { feed.finish() }
             }
         }
+        // A camera that shows nothing at all is given a few seconds, not the whole scan.
+        let firstFrame = firstFrameWithin.map { limit in
+            Task {
+                try? await Task.sleep(for: .seconds(limit))
+                if !Task.isCancelled, !gotFrame.withLock({ $0 }) { feed.finish() }
+            }
+        }
         defer {
             watchdog?.cancel()
+            firstFrame?.cancel()
             feed.finish()
             // Only the current owner may switch the camera off.
             if cameraOwner == owner { camera.stop() }
@@ -709,12 +782,57 @@ final class AppModel {
 
     // MARK: Lock screen
 
+    /// With the lid shut there is no camera to look with: say so, and point to Touch ID.
+    private func showTouchHint(preview: Bool = false, touchID: Bool? = nil) {
+        guard showsNotch, preview || (isReady && Screen.isLocked && Screen.lidIsClosed), !NSScreen.screens.isEmpty else { return }
+        if !preview, notch.isOnScreen { return }
+        // A keyboard with Touch ID in reach, or not: say what can actually be used.
+        let hasTouchID = touchID ?? Screen.touchIDAvailable
+        if !preview { EventLog.write("Lid closed: no camera, pointing to \(hasTouchID ? "Touch ID or the password" : "the password")") }
+        notch.show(hasTouchID
+                   ? .notice(symbol: "touchid", title: "Touch ID or Password",
+                             message: "The camera is covered while the lid is closed.")
+                   : .notice(symbol: "password.dots", title: "Type Your Password",
+                             message: "There is no camera or Touch ID with the lid closed."),
+                   for: preview ? 6 : 5)
+    }
+
+    // MARK: Locking
+
+    /// Locks the Mac now, and keeps the display on for as long as macOS's own setting allows. Since
+    /// Sonoma a forced lock turns the display off within seconds, whatever the Lock Screen settings
+    /// say; holding it first (before the lock, so it can't go dark in between) makes the lock screen
+    /// behave as it does after being idle.
+    func lockScreen() {
+        keepDisplayOnPerSettings()
+        Screen.lockNow()
+    }
+
+    /// Holds the display for what is left of the Mac's "turn display off when inactive" time.
+    private func keepDisplayOnPerSettings() {
+        let setting = Screen.displaySleepMinutes
+        guard let seconds = DisplaySleepPlan.hold(settingMinutes: setting, idle: Screen.userIdleTime) else { return }
+        lockHold.hold(for: seconds)
+        EventLog.write(String(format: "Keeping the display on for %.0f s, as macOS is set to (display off after %@)",
+                              seconds, setting == 0 ? "never" : "\(setting ?? 0) min"))
+    }
+
     private func woke(_ why: String) {
         asleep = false
-        if Screen.isLocked {
-            EventLog.write("Wake: \(why)")
-            wakePending = true
+        guard Screen.isLocked else { return }
+        if Screen.lidIsClosed { return showTouchHint() }
+        // One look per real wake: several notices arrive for one, and a wake with the display
+        // off or the lid shut (maintenance, a USB plug) is not someone sitting down.
+        let verdict = wakeGate.check(displayIsOn: Screen.builtInDisplayIsActive, lidIsClosed: Screen.lidIsClosed,
+                                     at: ProcessInfo.processInfo.systemUptime)
+        guard verdict == .accepted else {
+            if verdict != .repeatOfLastWake { EventLog.write("Wake ignored (\(why)): \(verdict)") }
+            return
         }
+        EventLog.write("Wake: \(why)")
+        wakePending = true
+        // A camera that slept with the Mac may not deliver pictures; start from a fresh session.
+        if isReady { camera.reset() }
     }
 
     private func verify(locked expected: Bool) {
@@ -741,6 +859,32 @@ final class AppModel {
         refresh()
         syncNotifications()
         wakePending = false
+        roomIsDark = false
+        lockSession += 1
+        keyCountAtLock = Screen.keyDownCount
+        displayWakes = 0
+        lockedAtUptime = ProcessInfo.processInfo.systemUptime
+        // Locked some other way (the shortcut, the Apple menu): the display may already be going off.
+        // Hold it, and if it has gone, bring it back, once we're sure the Mac isn't going to sleep.
+        if !lockHold.isHolding, !asleep {
+            let session = lockSession
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self else { return }
+                guard lockSession == session, Screen.isLocked, !asleep, !Screen.lidIsClosed, !lockHold.isHolding else {
+                    EventLog.write("Lock noticed from outside; not holding the display (same lock \(lockSession == session), locked \(Screen.isLocked), asleep \(asleep), lid shut \(Screen.lidIsClosed), already holding \(lockHold.isHolding))")
+                    return
+                }
+                keepDisplayOnPerSettings()
+                if !lockHold.isHolding {
+                    EventLog.write("Lock noticed from outside; the display setting could not be read, so nothing is held")
+                }
+                if lockHold.isHolding, !Screen.builtInDisplayIsActive {
+                    EventLog.write("The display had gone off after the lock; bringing it back")
+                    Screen.declareUserActivity()
+                }
+            }
+        }
         EventLog.write("Screen locked. \(statusText)")
         guard isReady else { return }
         Sounds.play(.lock)
@@ -754,16 +898,28 @@ final class AppModel {
         }
         // Hovering the notch is a retry.
         notch.arm { [weak self] in self?.beginAttempt("notch hover") }
+        // Appear on your own, so nobody has to point at the notch to see that it is there.
+        if Screen.lidIsClosed {
+            showTouchHint()
+        } else if !asleep, Screen.builtInDisplayIsActive {
+            if passwordRequiredReason != nil {
+                notch.show(.passwordRequired, for: 3)
+            } else {
+                notch.show(.notice(symbol: "lock.fill", title: "Locked", message: "Move the pointer to look for you"), for: 3.5)
+            }
+        }
         let lockedAt = Date.now
         lockLoop?.cancel()
         lockLoop = Task { [weak self] in
-            var armedForInput = true
+            // Locking by hand must not unlock again at once: input only counts after a pause.
+            var armedForInput = false
             while !Task.isCancelled, Screen.isLocked {
                 try? await Task.sleep(for: .milliseconds(150))
                 guard let self else { return }
                 let sinceLock = Date.now.timeIntervalSince(lockedAt)
                 guard sinceLock > 1, !asleep, Screen.builtInDisplayIsActive else {
-                    armedForInput = true
+                    // Away: the next input after a real wake is someone coming back.
+                    if sinceLock > 1 { armedForInput = true }
                     continue
                 }
                 if Screen.userIdleTime > 2 { armedForInput = true }
@@ -784,8 +940,15 @@ final class AppModel {
         lockLoop?.cancel()
         scanTask?.cancel()
         display.release()
+        lockHold.release()
         let byFace = typedAt.map { Date.now.timeIntervalSince($0) < 8 } ?? false
-        notch.leaveLockScreen()
+        let method = UnlockMethod.guess(byFace: byFace, keyboardIdle: Screen.keyboardIdleTime,
+                                        keysTyped: Screen.keyDownCount - keyCountAtLock)
+        roomIsDark = false
+        lockSession += 1
+        // Touch ID with the shape up: carry on in it. Otherwise nothing of ours stays above the desktop.
+        let carriesOn = method != .face && showsNotch && notch.isOnScreen
+        if !carriesOn { notch.leaveLockScreen() }
         EventLog.write("Screen unlocked by \(byFace ? "face" : "password or Touch ID")")
         learnFromUnlock(byFace: byFace)
         defer { onUnlocked?() }
@@ -801,6 +964,13 @@ final class AppModel {
             promptedFor = nil
             notifier.clear()
             notch.disarm()
+            // Touch ID and the password get the same tick, with the fingerprint or the dots in the ring.
+            if showsNotch {
+                let mark: GlyphMark = method == .password ? .password : .fingerprint
+                EventLog.write((method == .password ? "Unlocked with the password" : "Unlocked with Touch ID")
+                               + (carriesOn ? " (carried on in the same shape)" : ""))
+                if carriesOn { notch.continueAs(mark) } else { notch.showAuth(mark) }
+            }
         }
         if strangerAttempts > 0, reportsAttempts, !byFace {
             let count = strangerAttempts
@@ -863,17 +1033,39 @@ final class AppModel {
         notch.forcedKind = nil
         if showsNotch { notch.show(.scanning) }
         display.hold(for: 30)
-        let scan = await recognize(learns: true)
+        var scan = await recognize(learns: true)
+        // A camera that gave no picture at all gets one fresh start before the look is given up.
+        if scan.frames == 0, !Task.isCancelled, Screen.isLocked {
+            EventLog.write("No camera frames: restarting the camera")
+            camera.reset()
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled, Screen.isLocked { scan = await recognize(learns: true) }
+        }
         EventLog.write("Scan finished: \(scan.summary)")
         refresh()
         guard Screen.isLocked, !Task.isCancelled else { return display.release() }
         // Someone is there and didn't get in: time to read why and try again. Nobody: let it sleep.
-        if scan.outcome == .noFace { display.release() } else { display.hold(for: 20) }
+        if scan.outcome == .noFace {
+            // Nobody could be seen, even with the light. In a dark room keep the display up a little
+            // longer than usual, so it doesn't go black the instant the look ends, and let the light go
+            // with the shape.
+            if scan.lightWhy != nil || roomIsDark {
+                display.hold(for: 12)
+                notch.state.lit = false
+                notch.state.boostedAt = nil
+            } else {
+                display.release()
+            }
+        } else {
+            display.hold(for: 20)
+        }
         defer {
             // The last attempt allowed has just been used.
             if scan.charged, scan.outcome != .recognized, let reason = passwordRequiredReason {
                 syncNotifications()
                 notifier.post(reason)
+                notch.state.lit = false
+                notch.state.boostedAt = nil
                 notch.show(.passwordRequired, for: 4)
             }
         }
@@ -901,12 +1093,19 @@ final class AppModel {
                 return
             }
             typedAt = .now
+            let session = lockSession
             let typed = await Task.detached(priority: .userInitiated) { PasswordTyper.type(password) }.value
             EventLog.write(typed ? "Password typed" : "Typing could not be completed")
             // Success has been shown: put the notch away as the lock screen leaves.
             notch.disarm()
             try? await Task.sleep(for: .seconds(3.5))
             guard Screen.isLocked, !Task.isCancelled else { return }
+            // Locked again since: it opened and was locked once more, so the typing did work.
+            guard lockSession == session else {
+                EventLog.write("Locked again after typing: not a typing failure")
+                typedAt = nil
+                return
+            }
             // Never retry a password that didn't work; repeated failures can lock the account.
             EventLog.write("Still locked after typing: pausing until a manual unlock")
             typedAt = nil
@@ -958,6 +1157,10 @@ final class AppModel {
         var modelScore: Float?
         var seconds: Double = 0
         var heldBack: FaceSample?
+        /// Seconds from the start to the first picture, the first face and the owner's face.
+        var firstFrame: Double?, firstFace: Double?, ownerAt: Double?
+        /// What the picture was like, and when the halo came up, for working out the right settings.
+        var measures: String?, lightWhy: String?, lightAt: Double?, boostAt: Double?
         /// An attempt has already been counted against the limit.
         var charged = false
 
@@ -966,7 +1169,12 @@ final class AppModel {
             let pose = outcome == .notAttentive ? heldBack.map {
                 String(format: ", turned %.2f, tilt %.2f, eyes %.2f", $0.yaw, $0.pitch, $0.eyeOpenness)
             } : nil
+            func at(_ value: Double?, _ name: String) -> String { value.map { String(format: ", %@ %.1f s", name, $0) } ?? "" }
             return "\(outcome), \(score), \(frames) frames in \(String(format: "%.1f", seconds)) s" + (pose ?? "")
+                + at(firstFrame, "first picture") + at(firstFace, "face seen") + at(ownerAt, "recognised")
+                + (measures.map { ", \($0)" } ?? "")
+                + (lightWhy.map { ", halo at \(String(format: "%.1f", lightAt ?? 0)) s because \($0)" } ?? "")
+                + at(boostAt, "stepped up")
                 + (cue.map { ", \($0)" } ?? "")
                 + (modelScore.map { String(format: ", anti-spoof %+.1f", $0) } ?? "")
         }
@@ -986,13 +1194,65 @@ final class AppModel {
         let setup = enrollment.all
         let templates = setup + (adaptsToFace ? enrollment.updates.map(\.vector) : [])
         var hint: String?
+        var advisor = LightAdvisor()
+        advisor.alsoWhenNothingSeen = lightsWhenNothingSeen
+        let lighting = !silent && lightsDarkRooms && showsNotch
+        var firstFrameTime: TimeInterval?
+        // In a dark room the light, once on, stays until you are in; a lit look gets longer, because
+        // a face that is too dark to use needs the light to have time to help.
+        func giveMoreTime(from elapsed: TimeInterval) {
+            scanner.rules.noFaceGrace = max(scanner.rules.noFaceGrace, elapsed + 5)
+            scanner.rules.timeout = max(scanner.rules.timeout, elapsed + 9)
+        }
+        if lighting, roomIsDark, learns {
+            notch.state.lightScale = lightStrength.scale
+            withAnimation(.easeInOut(duration: 0.5)) { notch.state.lit = true }
+            giveMoreTime(from: 0)
+        }
+        var measured = (frames: 0, brightness: 0.0, contrast: 0.0, qualities: [CGFloat]())
+        // Test Recognition shows the light only for its own look. At the lock screen it stays on, between
+        // looks and failures, until the Mac is opened (or the look is given up on).
+        defer { if !learns, notch.state.lit { notch.state.lit = false; notch.state.boostedAt = nil } }
         let started = Date.now
         // The experimental model costs time on every frame: run it only when it is used, or in
         // Test Recognition, which reports its score.
         let scoresModel = usesSpoofModel || !learns
 
-        await watch(liveness: true, spoofScore: scoresModel, timeout: scanner.rules.timeout + 9) { result, vector, time in
+        await watch(liveness: true, spoofScore: scoresModel, light: !silent, timeout: scanner.rules.timeout + 9,
+                    firstFrameWithin: 5) { result, vector, time in
             scan.frames += 1
+            // Light the screen only when the camera can't see you properly: a face seen poorly, a dim
+            // flat picture, or (if asked) no face at all. A face seen well never lights it.
+            if lighting {
+                let sample = result.sample
+                measured.frames += 1
+                measured.brightness += Double(sample.brightness)
+                measured.contrast += Double(sample.contrast)
+                if let quality = sample.quality, measured.qualities.count < 90 { measured.qualities.append(quality) }
+                if firstFrameTime == nil { firstFrameTime = time }
+                let level = advisor.observe(sample, exposureSettled: !camera.isAdjustingExposure,
+                                            identified: scanner.reachedIdentity, at: time)
+                if level >= .gentle, !notch.state.lit {
+                    notch.state.lightScale = lightStrength.scale
+                    scan.lightWhy = advisor.reason?.rawValue
+                    scan.lightAt = Date.now.timeIntervalSince(started)
+                    EventLog.write(String(format: "Lighting the halo: %@ (brightness %.2f, contrast %.2f, face quality %@)",
+                                          advisor.reason?.rawValue ?? "", sample.brightness, sample.contrast,
+                                          sample.quality.map { String(format: "%.2f", $0) } ?? "none"))
+                    withAnimation(.easeInOut(duration: 0.5)) { notch.state.lit = true }
+                    if learns { roomIsDark = true }
+                    giveMoreTime(from: time - (firstFrameTime ?? time))
+                }
+                if level == .strong, notch.state.boostedAt == nil {
+                    scan.boostAt = Date.now.timeIntervalSince(started)
+                    EventLog.write("Halo stepped up: the face still isn't seen well")
+                    notch.state.boostedAt = .now
+                }
+            }
+            let elapsed = Date.now.timeIntervalSince(started)
+            if scan.firstFrame == nil { scan.firstFrame = elapsed }
+            if scan.firstFace == nil, result.sample.faceCount >= 1 { scan.firstFace = elapsed }
+            if scan.ownerAt == nil, scanner.reachedIdentity { scan.ownerAt = elapsed }
             if let frame = result.liveness {
                 switch liveness.observe(frame, at: time) {
                 case .undecided: state = .pending
@@ -1018,7 +1278,7 @@ final class AppModel {
                 let sample = result.sample
                 if scan.outcome == .spoof || scan.outcome == .notAlone {
                     self.candidate = nil
-                } else if let vector, sample.faceCount == 1, !sample.isTooDark, sample.size >= 0.2,
+                } else if let vector, sample.faceCount == 1, sample.brightness >= 0.16, sample.size >= 0.2,
                           sample.isFacingScreen, sample.eyeOpenness > 0.12,
                           FaceMath.bestSimilarity(vector, in: setup) >= FaceAdaptation.floor {
                     self.candidate = (vector, .now)
@@ -1045,6 +1305,13 @@ final class AppModel {
         if scan.outcome == .scanning { scan.outcome = .noFace }
         if scan.frames == 0 { scan.cue = "the camera delivered no frames" }
         scan.seconds = Date.now.timeIntervalSince(started)
+        if measured.frames > 0 {
+            let n = Double(measured.frames)
+            let sorted = measured.qualities.sorted()
+            let quality = sorted.isEmpty ? "none" : String(format: "%.2f (%.2f to %.2f)", sorted[sorted.count / 2], sorted.first ?? 0, sorted.last ?? 0)
+            scan.measures = String(format: "picture brightness %.2f, contrast %.2f, face quality %@",
+                                   measured.brightness / n, measured.contrast / n, quality)
+        }
         scan.heldBack = scanner.heldBack
         return scan
     }
@@ -1098,7 +1365,7 @@ final class AppModel {
         }
         guard wantsLock else { return }
         // Warn first, and look again: any input cancels.
-        notch.show(.notice(symbol: "figure.walk.departure", title: "Locking in 5 Seconds",
+        notch.show(.notice(symbol: "lock.countdown", title: "Locking in 5 Seconds",
                            message: "You’ve stepped away. Move the pointer to stay."))
         try? await Task.sleep(for: .seconds(5))
         guard Screen.userIdleTime > 5, await someoneIsThere() == false, Screen.userIdleTime > 5 else {
@@ -1108,7 +1375,7 @@ final class AppModel {
         notch.collapse()
         history.add(.walkAway)
         EventLog.write("Locked because nobody was in view")
-        Screen.lockNow()
+        lockScreen()
     }
 
     /// Nil if the camera gave nothing usable (covered, busy or too dark), so nothing is assumed.

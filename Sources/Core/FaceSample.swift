@@ -17,6 +17,15 @@ struct FaceSample: Equatable {
     var eyeOpenness: CGFloat = 0.3
     /// Mean luminance, 0...1.
     var brightness: CGFloat = 0.5
+    /// How far apart the dark and bright parts of the picture are (5th to 95th percentile of
+    /// luminance). A dim picture that the camera has turned up is flat.
+    var contrast: CGFloat = 0.5
+    /// Vision's score for how usable the face picture is (light, blur, covering), 0...1. Nil when
+    /// no face was found or it wasn't measured.
+    var quality: CGFloat?
+    /// A face was found but its features couldn't be read: something is there that the camera
+    /// can't make out.
+    var faceHint = false
     /// Vision's own head angles in radians. Only their size is used; the direction comes from
     /// `yaw` and `pitch`, whose signs follow directly from where the nose moves.
     var headYaw: CGFloat?
@@ -24,7 +33,13 @@ struct FaceSample: Equatable {
 
     static let none = FaceSample(faceCount: 0)
 
-    var isTooDark: Bool { brightness < 0.16 }
+    /// Too dark to use. A dim face that Vision can still read well enough (its quality score) is
+    /// usable: the match, liveness and attention checks still have to pass on it. Where quality
+    /// wasn't measured (setup), brightness alone decides.
+    var isTooDark: Bool {
+        guard let quality else { return brightness < 0.16 }
+        return brightness < 0.16 && quality < 0.15
+    }
     var isCentred: Bool { abs(offset.width) < 0.22 && abs(offset.height) < 0.2 }
     /// Looking at the Mac with eyes open, closely enough to unlock it. Wider than
     /// `isFacingScreen`, which setup uses to take its straight-on picture.
