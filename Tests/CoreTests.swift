@@ -969,3 +969,52 @@ final class DisplaySleepPlanTests: XCTestCase {
         XCTAssertNil(DisplaySleepPlan.hold(settingMinutes: nil, idle: 10))
     }
 }
+
+final class PowerSettingsTests: XCTestCase {
+    private let laptop = """
+    Battery Power:
+     Sleep On Power Button 1
+     displaysleep         0
+     sleep                1
+    AC Power:
+     Sleep On Power Button 1
+     displaysleep         10
+     sleep                1
+    """
+
+    func testReadsBothPowerSources() {
+        let settings = PowerSettings.parse(laptop)
+        XCTAssertEqual(settings.batteryDisplayOff, 0)
+        XCTAssertEqual(settings.adapterDisplayOff, 10)
+    }
+
+    func testADesktopHasOnlyAnAdapter() {
+        let settings = PowerSettings.parse("AC Power:\n displaysleep 15\n sleep 0\n")
+        XCTAssertNil(settings.batteryDisplayOff)
+        XCTAssertEqual(settings.adapterDisplayOff, 15)
+    }
+
+    func testNothingReadableGivesNothing() {
+        XCTAssertEqual(PowerSettings.parse(""), PowerSettings())
+    }
+
+    func testTitles() {
+        XCTAssertEqual(PowerSettings.title(0), "Never")
+        XCTAssertEqual(PowerSettings.title(1), "1 minute")
+        XCTAssertEqual(PowerSettings.title(15), "15 minutes")
+        XCTAssertEqual(PowerSettings.title(60), "1 hour")
+        XCTAssertEqual(PowerSettings.title(180), "3 hours")
+    }
+
+    func testAValueSetElsewhereIsStillShown() {
+        XCTAssertTrue(PowerSettings.choices(including: 7).contains(7))
+        XCTAssertEqual(PowerSettings.choices(including: 10), PowerSettings.displayOffChoices)
+    }
+
+    func testLockDelayWording() {
+        XCTAssertEqual(LockDelay.describe("2026 sysadminctl[1:2] screenLock delay is immediate"), "Immediately")
+        XCTAssertEqual(LockDelay.describe("screenLock delay is off"), "Never")
+        XCTAssertEqual(LockDelay.describe("screenLock delay is 300 seconds"), "After 5 minutes")
+        XCTAssertNil(LockDelay.describe("nothing useful"))
+    }
+}

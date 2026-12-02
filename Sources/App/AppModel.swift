@@ -104,7 +104,7 @@ final class AppModel {
         case .attempts: showAttempts(2)
         case .walkAway:
             notch.show(.notice(symbol: "lock.countdown", title: "Locking in 5 Seconds",
-                               message: "You’ve stepped away. Move the pointer to stay."), for: 5.4)
+                               message: "You’ve stepped away. Move the pointer or press a key to stay."), for: 5.4)
         case .touchID:
             notch.showTouchID()
         case .passwordUnlock:
@@ -852,6 +852,43 @@ final class AppModel {
         notch.state.lightSizeAuto = lightSize == .automatic
     }
 
+    // MARK: The Mac's own display and lock settings
+
+    /// Read live from macOS, so a change made in System Settings shows here.
+    var systemPower = PowerSettings()
+    /// How soon the password is needed after the display turns off. Read only.
+    var lockDelayText: String?
+    /// Why the last change didn't go through, if it didn't.
+    var systemPowerNote: String?
+    @ObservationIgnored private var changingPower = false
+
+    func refreshSystemPower() async {
+        let (power, delay) = await Task.detached { (SystemPower.read(), SystemPower.lockDelay()) }.value
+        // While a change is waiting on the macOS prompt, keep what was picked on screen.
+        if !changingPower, power != systemPower { systemPower = power }
+        if delay != lockDelayText { lockDelayText = delay }
+    }
+
+    /// Changes the Mac's display-off time. macOS asks for an administrator password; if it isn't given
+    /// the setting stays as it was.
+    func setDisplayOff(_ minutes: Int, onBattery: Bool) {
+        changingPower = true
+        systemPowerNote = nil
+        if onBattery { systemPower.batteryDisplayOff = minutes } else { systemPower.adapterDisplayOff = minutes }
+        Task {
+            let done = await Task.detached { SystemPower.setDisplayOff(minutes, onBattery: onBattery) }.value
+            changingPower = false
+            systemPowerNote = done ? nil : "Not changed. macOS needs your Mac password to change this, and it wasn’t given."
+            EventLog.write(done ? "Display off after \(PowerSettings.title(minutes)) (\(onBattery ? "battery" : "power adapter")), set from FaceUnlock"
+                                : "Display-off change was not made (password not given)")
+            await refreshSystemPower()
+        }
+    }
+
+    func openLockScreenSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension")!)
+    }
+
     // MARK: Locking
 
     /// Locks the Mac now, and keeps the display on for as long as macOS's own setting allows. Since
@@ -1429,8 +1466,18 @@ final class AppModel {
         guard wantsLock else { return }
         // Warn first, and look again: any input cancels.
         notch.show(.notice(symbol: "lock.countdown", title: "Locking in 5 Seconds",
-                           message: "You’ve stepped away. Move the pointer to stay."))
-        try? await Task.sleep(for: .seconds(5))
+                           message: "You’ve stepped away. Move the pointer or press a key to stay."))
+        // Moving the pointer or pressing a key ends the countdown at once; nobody has to point at the shape.
+        let began = Date.now
+        while Date.now.timeIntervalSince(began) < CountdownLockIcon.seconds {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+            if Screen.userIdleTime < Date.now.timeIntervalSince(began) - 0.15 {
+                EventLog.write("Not locking: you moved or typed during the countdown")
+                notch.collapse()
+                return
+            }
+        }
         guard Screen.userIdleTime > 5, await someoneIsThere() == false, Screen.userIdleTime > 5 else {
             notch.collapse()
             return

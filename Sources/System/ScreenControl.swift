@@ -70,25 +70,8 @@ enum Screen {
     static var displaySleepMinutes: Int? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? else { return nil }
-        let pmset = Process()
-        pmset.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        pmset.arguments = ["-g", "custom"]
-        let pipe = Pipe()
-        pmset.standardOutput = pipe
-        pmset.standardError = Pipe()
-        guard (try? pmset.run()) != nil else { return nil }
-        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        pmset.waitUntilExit()
-        // "Battery Power:" and "AC Power:" each start a block of settings.
-        var inBlock = false
-        for line in output.split(separator: "\n") {
-            let text = line.trimmingCharacters(in: .whitespaces)
-            if text.hasSuffix(":") { inBlock = text.dropLast() == source; continue }
-            if inBlock, text.hasPrefix("displaysleep") {
-                return Int(text.split(whereSeparator: \.isWhitespace).last ?? "")
-            }
-        }
-        return nil
+        let settings = SystemPower.read()
+        return source == "Battery Power" ? settings.batteryDisplayOff : settings.adapterDisplayOff
     }
 
     static func declareUserActivity() {

@@ -92,7 +92,7 @@ enum Snapshots {
                                message: "While your Mac was locked.")),
             ("prompt", .prompt(title: "Face Unlock Paused", message: UnlockPolicy.Reason.timedOut.message)),
             ("countdown", .notice(symbol: "lock.countdown", title: "Locking in 5 Seconds",
-                                  message: "You’ve stepped away. Move the pointer to stay.")),
+                                  message: "You’ve stepped away. Move the pointer or press a key to stay.")),
             ("touchhint", .notice(symbol: "touchid", title: "Touch ID or Password",
                                   message: "The camera is covered while the lid is closed.")),
             ("touchid", .success(nil)),

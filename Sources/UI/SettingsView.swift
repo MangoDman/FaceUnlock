@@ -356,6 +356,7 @@ struct SettingsView: View {
             while !Task.isCancelled {
                 app.refresh()
                 await app.refreshNotificationStatus()
+                await app.refreshSystemPower()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -675,6 +676,27 @@ struct SettingsView: View {
         }
 
         Section {
+            if app.systemPower.batteryDisplayOff != nil {
+                displayOffPicker("Turn Display Off on Battery", current: app.systemPower.batteryDisplayOff, onBattery: true)
+            }
+            if app.systemPower.adapterDisplayOff != nil {
+                displayOffPicker("Turn Display Off on Power Adapter", current: app.systemPower.adapterDisplayOff, onBattery: false)
+            }
+            LabeledContent {
+                HStack {
+                    Text(app.lockDelayText ?? "Unknown")
+                    Button("Open Lock Screen Settings") { app.openLockScreenSettings() }.buttonStyle(.link)
+                }
+            } label: {
+                RowLabel("Password After Display Off", "lock")
+            }
+        } header: {
+            Text("Display & Lock Screen")
+        } footer: {
+            footer(app.systemPowerNote ?? "These are your Mac’s own settings (System Settings → Lock Screen), kept in step both ways. Changing the display time asks for your Mac password, because macOS protects it; FaceUnlock never sees it. How soon the password is needed can only be changed in System Settings.")
+        }
+
+        Section {
             Picker(selection: $app.walkAwayDelay) {
                 Text("Never").tag(0)
                 Text("After 30 seconds").tag(30)
@@ -696,6 +718,14 @@ struct SettingsView: View {
             } else {
                 Button { app.pause(for: 3600) } label: { Label("Pause for 1 Hour", systemImage: "pause.fill") }
             }
+        }
+    }
+
+    private func displayOffPicker(_ title: String, current: Int?, onBattery: Bool) -> some View {
+        Picker(selection: Binding(get: { current ?? 0 }, set: { app.setDisplayOff($0, onBattery: onBattery) })) {
+            ForEach(PowerSettings.choices(including: current), id: \.self) { Text(PowerSettings.title($0)).tag($0) }
+        } label: {
+            RowLabel(title, "display")
         }
     }
 
