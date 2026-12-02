@@ -38,7 +38,7 @@ static float roundedBox(float2 p, float2 extent, float radius) {
 
 [[ stitchable ]] half4 flowingLight(float2 position, half4 color,
                                     float2 centre, float2 halfSize, float radius,
-                                    float reach, float time, float grow, float strength, float gain) {
+                                    float reach, float time, float grow, float strength, float gain, float tintAmount) {
     float2 p = position - centre;
     // Inside the shape nothing shows; the shape itself is drawn over it.
     float d = max(roundedBox(p, halfSize, radius), 0.0);
@@ -71,6 +71,8 @@ static float roundedBox(float2 p, float2 extent, float radius) {
 
     // White, a little cool in one place and warm in another.
     float3 tint = mix(float3(0.93, 0.97, 1.0), float3(1.0, 0.97, 0.93), smoothstep(0.3, 0.7, n2));
+    // Max is pure white, the brightest colour there is.
+    tint = mix(float3(1.0), tint, tintAmount);
     // `gain` above 1 is for displays that can show white brighter than white; elsewhere it clamps.
     return half4(half3(tint * light * gain), half(light));
 }

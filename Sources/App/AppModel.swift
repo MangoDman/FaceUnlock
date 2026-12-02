@@ -147,12 +147,56 @@ final class AppModel {
     }
     /// How strong the light may get.
     enum LightStrength: Int, CaseIterable, Identifiable {
-        case comfort, balanced, reliable
+        /// Starts gentle and gets brighter while the face is hard to read.
+        case automatic = 3
+        case comfort = 0, balanced = 1, reliable = 2
+        /// The brightest it can be: pure white at full strength, with the display's full extra brightness.
+        case max = 4
         var id: Int { rawValue }
-        var title: String { ["Comfort", "Balanced", "Reliable"][rawValue] }
-        var scale: Double { [0.6, 0.85, 1.0][rawValue] }
+        var title: String {
+            switch self {
+            case .automatic: "Automatic"
+            case .comfort: "Comfort"
+            case .balanced: "Balanced"
+            case .reliable: "Reliable"
+            case .max: "Max"
+            }
+        }
+        var scale: Double {
+            switch self {
+            case .automatic, .comfort: 0.6
+            case .balanced: 0.85
+            case .reliable, .max: 1.0
+            }
+        }
     }
-    var lightStrength = LightStrength(rawValue: UserDefaults.standard.object(forKey: "lightStrength") as? Int ?? 1) ?? .balanced {
+    /// How much of the screen the light covers.
+    enum LightSize: Int, CaseIterable, Identifiable {
+        /// Starts a little under the usual and grows while the face is hard to read.
+        case automatic = 3
+        case small = 0, medium = 1, large = 2
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .automatic: "Automatic"
+            case .small: "Small"
+            case .medium: "Medium"
+            case .large: "Large"
+            }
+        }
+        /// As a multiple of the usual reach.
+        var scale: Double {
+            switch self {
+            case .automatic, .medium: 1.0
+            case .small: 0.7
+            case .large: 1.6
+            }
+        }
+    }
+    var lightSize = LightSize(rawValue: UserDefaults.standard.object(forKey: "lightSize") as? Int ?? 3) ?? .automatic {
+        didSet { UserDefaults.standard.set(lightSize.rawValue, forKey: "lightSize") }
+    }
+    var lightStrength = LightStrength(rawValue: UserDefaults.standard.object(forKey: "lightStrength") as? Int ?? 3) ?? .automatic {
         didSet { UserDefaults.standard.set(lightStrength.rawValue, forKey: "lightStrength") }
     }
     var reportsAttempts = UserDefaults.standard.object(forKey: "reportsAttempts") as? Bool ?? true {
@@ -333,6 +377,8 @@ final class AppModel {
     /// The room has been found too dark to see a face in during this stay at the lock screen, so
     /// the light comes up with the next look at once, and stays until the Mac is opened.
     @ObservationIgnored private var roomIsDark = false
+    /// How hard Automatic had to push the light in this room, so a retry starts there.
+    @ObservationIgnored private var roomIntensity: CGFloat = 0
     /// Counts every lock and unlock, so a check made after typing can tell that the screen was
     /// opened and locked again in the meantime, which is not a failure to type.
     @ObservationIgnored private var lockSession = 0
@@ -797,6 +843,15 @@ final class AppModel {
                    for: preview ? 6 : 5)
     }
 
+    /// Hands the light's strength and size choices to the shape, which draws it.
+    private func applyLightSettings() {
+        notch.state.lightScale = lightStrength.scale
+        notch.state.lightStrengthAuto = lightStrength == .automatic
+        notch.state.lightMax = lightStrength == .max
+        notch.state.lightSizeScale = lightSize.scale
+        notch.state.lightSizeAuto = lightSize == .automatic
+    }
+
     // MARK: Locking
 
     /// Locks the Mac now, and keeps the display on for as long as macOS's own setting allows. Since
@@ -860,6 +915,7 @@ final class AppModel {
         syncNotifications()
         wakePending = false
         roomIsDark = false
+        roomIntensity = 0
         lockSession += 1
         keyCountAtLock = Screen.keyDownCount
         displayWakes = 0
@@ -945,6 +1001,7 @@ final class AppModel {
         let method = UnlockMethod.guess(byFace: byFace, keyboardIdle: Screen.keyboardIdleTime,
                                         keysTyped: Screen.keyDownCount - keyCountAtLock)
         roomIsDark = false
+        roomIntensity = 0
         lockSession += 1
         // Touch ID with the shape up: carry on in it. Otherwise nothing of ours stays above the desktop.
         let carriesOn = method != .face && showsNotch && notch.isOnScreen
@@ -1205,7 +1262,9 @@ final class AppModel {
             scanner.rules.timeout = max(scanner.rules.timeout, elapsed + 9)
         }
         if lighting, roomIsDark, learns {
-            notch.state.lightScale = lightStrength.scale
+            applyLightSettings()
+            advisor.start(intensity: roomIntensity)
+            notch.state.lightIntensity = Double(roomIntensity)
             withAnimation(.easeInOut(duration: 0.5)) { notch.state.lit = true }
             giveMoreTime(from: 0)
         }
@@ -1232,8 +1291,12 @@ final class AppModel {
                 if firstFrameTime == nil { firstFrameTime = time }
                 let level = advisor.observe(sample, exposureSettled: !camera.isAdjustingExposure,
                                             identified: scanner.reachedIdentity, at: time)
+                if level >= .gentle {
+                    notch.state.lightIntensity = Double(advisor.intensity)
+                    roomIntensity = advisor.intensity
+                }
                 if level >= .gentle, !notch.state.lit {
-                    notch.state.lightScale = lightStrength.scale
+                    applyLightSettings()
                     scan.lightWhy = advisor.reason?.rawValue
                     scan.lightAt = Date.now.timeIntervalSince(started)
                     EventLog.write(String(format: "Lighting the halo: %@ (brightness %.2f, contrast %.2f, face quality %@)",
@@ -1243,7 +1306,7 @@ final class AppModel {
                     if learns { roomIsDark = true }
                     giveMoreTime(from: time - (firstFrameTime ?? time))
                 }
-                if level == .strong, notch.state.boostedAt == nil {
+                if level == .strong, lightStrength != .automatic, lightStrength != .max, notch.state.boostedAt == nil {
                     scan.boostAt = Date.now.timeIntervalSince(started)
                     EventLog.write("Halo stepped up: the face still isn't seen well")
                     notch.state.boostedAt = .now

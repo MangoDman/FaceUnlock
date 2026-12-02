@@ -46,6 +46,11 @@ enum Media {
                 CountdownTitle(frozenAt: t)
             }))
         }, to: folder.appending(path: "locking-countdown.gif"))
+        // The light's sizes, for choosing between them: small, medium, large and Automatic at full.
+        for (name, scale, level) in [("small", 0.7, nil), ("medium", 1.0, nil), ("large", 1.6, nil), ("automatic-full", 1.0, 1.0)] as [(String, Double, Double?)] {
+            png(image(darkRoom(at: 3.0, style: "compact", height: 330, backdrop: backdrop, sizeScale: scale, sizeLevel: level)),
+                to: folder.appending(path: "halo-size-\(name).png"))
+        }
         for (name, time) in [("anim-1", 1.9), ("anim-2", 3.38), ("anim-3", 4.3), ("anim-4", 4.76)] {
             png(image(unlock(at: time, pill: false, backdrop: backdrop)), to: folder.appending(path: "\(name).png"))
         }
@@ -116,7 +121,8 @@ enum Media {
     }
 
     /// The top of a screen in a dark room, with the halo coming up round the shape.
-    private static func darkRoom(at time: Double, style: String, height: CGFloat, backdrop: NSImage?) -> some View {
+    private static func darkRoom(at time: Double, style: String, height: CGFloat, backdrop: NSImage?,
+                                 sizeScale: Double = 1, sizeLevel: Double? = nil) -> some View {
         let lit = { () -> Double in
             let x = min(max((time - 1.0) / 0.7, 0), 1)
             return x * x * (3 - 2 * x)
@@ -139,7 +145,8 @@ enum Media {
                            box: style == "pill" ? CGRect(x: 260, y: 14, width: 120, height: 120)
                                : style == "notch" ? CGRect(x: 186, y: -80, width: 268, height: 270)
                                : CGRect(x: 163.5, y: -80, width: 313, height: 116),
-                           radius: style == "pill" ? 60 : style == "notch" ? 38 : 18, frozenAt: time - 1.0)
+                           radius: style == "pill" ? 60 : style == "notch" ? 38 : 18,
+                           sizeScale: sizeScale, sizeLevel: sizeLevel, frozenAt: time - 1.0)
                     .frame(width: 640, height: height, alignment: .top)
             }
             switch style {

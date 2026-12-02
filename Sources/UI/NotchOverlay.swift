@@ -120,6 +120,15 @@ final class NotchState {
     var onLight: ((Bool) -> Void)?
     /// How strong the light is, from the Comfort, Balanced or Reliable choice.
     var lightScale = 0.85
+    /// How hard the light is being pushed, 0 to 1, rising while the face is hard to read. It drives the
+    /// strength and the size when those are set to Automatic.
+    var lightIntensity = 0.0
+    var lightStrengthAuto = false
+    /// How far the light reaches, as a multiple of the usual, when the size isn't Automatic.
+    var lightSizeScale = 1.0
+    var lightSizeAuto = false
+    /// The Max strength: pure white at full strength, with all the display's extra brightness.
+    var lightMax = false
     /// When the light was stepped up, if it was.
     var boostedAt: Date?
     var onHover: (() -> Void)?
@@ -731,7 +740,7 @@ final class NotchPresenter {
     private func setLight(_ on: Bool) {
         if on {
             guard let screen = lightScreen, let main = panel, main.isVisible else { return }
-            let size = CGSize(width: screen.frame.width, height: screen.frame.height * LightField.spread * 1.5 + 280)
+            let size = CGSize(width: screen.frame.width, height: screen.frame.height * LightField.spread * 1.9 + 300)
             let light = lightPanel ?? {
                 let made = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
                 made.isOpaque = false
@@ -743,11 +752,15 @@ final class NotchPresenter {
                 lightPanel = made
                 return made
             }()
-            // A display that can show white brighter than white gets a brighter step-up. Whether
-            // the window really draws in that range wants checking on the display itself.
-            let headroom = max(min(screen.maximumExtendedDynamicRangeColorComponentValue, 2.5), 1)
+            // A display that can show white brighter than white gets a brighter step-up. What it can do
+            // is its potential, which macOS only grants once a window asks to draw in that range, so
+            // ask. (Measured on this Mac's display: asking raised the headroom from 1.2 to 5.3.)
+            let headroom = max(min(screen.maximumPotentialExtendedDynamicRangeColorComponentValue, 5), 1)
             let hosting = NSHostingView(rootView: LightLayer(state: state, screen: screen.frame.size, headroom: headroom))
-            if headroom > 1.05 { hosting.layer?.wantsExtendedDynamicRangeContent = true }
+            if headroom > 1.05 {
+                hosting.wantsLayer = true
+                hosting.layer?.wantsExtendedDynamicRangeContent = true
+            }
             light.contentView = hosting
             light.setFrame(NSRect(x: screen.frame.minX, y: screen.frame.maxY - size.height, width: size.width, height: size.height),
                            display: true)

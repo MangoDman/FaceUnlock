@@ -46,6 +46,14 @@ struct LightAdvisor {
     /// ...and a light that hasn't helped by now is stepped up.
     var escalateAfter: TimeInterval = 1.8
 
+    /// 0 to 1: how hard to push the light in Automatic mode. It rises while the face still can't be read
+    /// properly (full in about 3.5 seconds), and holds once it can.
+    private(set) var intensity: CGFloat = 0
+    var rampPerSecond: CGFloat = 0.28
+
+    /// Carry on from how bright the light had already got, on a retry in the same dark room.
+    mutating func start(intensity value: CGFloat) { intensity = min(max(value, 0), 1) }
+
     private(set) var level = Level.none
     private(set) var reason: Reason?
     private var start: TimeInterval?
@@ -54,12 +62,16 @@ struct LightAdvisor {
     private var veryDimSince: TimeInterval?
     private var nothingSince: TimeInterval?
     private var litAt: TimeInterval?
+    private var lastTime: TimeInterval?
 
     /// The level wanted now. It never goes down within a scan, so the light can't flicker.
     /// `identified` is true once the scan has matched the owner's face: however it looks, it is seen.
     mutating func observe(_ sample: FaceSample, exposureSettled: Bool, identified: Bool = false, at time: TimeInterval) -> Level {
         if start == nil { start = time }
         let began = start ?? time
+        let elapsed = max(time - (lastTime ?? time), 0)
+        lastTime = time
+        var ramped = false
         if exposureSettled { settledSince = settledSince ?? time } else { settledSince = nil }
         let settled = settledSince.map { time - $0 >= settleFor } ?? false
 
@@ -69,6 +81,11 @@ struct LightAdvisor {
             level = .gentle
             reason = .dim
             litAt = time
+        }
+        // Pitch dark and lit: keep raising it without waiting for the checks below.
+        if level >= .gentle, !identified, sample.brightness < veryDimBelow {
+            intensity = min(1, intensity + CGFloat(elapsed) * rampPerSecond)
+            ramped = true
         }
         guard time - began >= warmUp, settled || time - began >= giveUp else { return level }
 
@@ -92,6 +109,10 @@ struct LightAdvisor {
             level = wanted
             reason = why
             litAt = litAt ?? time
+        }
+        // Lit, and the face is still hard to read: keep raising the light until it can be read.
+        if level >= .gentle, !wellSeen, trouble != nil || nothing, !ramped {
+            intensity = min(1, intensity + CGFloat(elapsed) * rampPerSecond)
         }
         // Lit, and the face still isn't seen well a moment later: one step brighter, once.
         if level == .gentle, let litAt, time - litAt >= escalateAfter, !wellSeen, trouble != nil || nothing {

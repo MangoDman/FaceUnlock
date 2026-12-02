@@ -345,6 +345,46 @@ final class ScannerTests: XCTestCase {
         XCTAssertEqual(scan(rules, yaws: [0, 0, -0.3] + Array(repeating: 0, count: 80)), .noLiveness)
     }
 
+    /// Feeds Vision's head angle, positive toward the user's left.
+    private func scan(_ rules: UnlockScanner.Rules, heads: [CGFloat]) -> UnlockScanner.Outcome {
+        var scanner = UnlockScanner(rules: rules)
+        var outcome = UnlockScanner.Outcome.scanning
+        for (index, head) in heads.enumerated() {
+            var sample = FaceSample()
+            sample.headYaw = head
+            outcome = scanner.process(sample, box: box, similarity: 0.8, liveness: .confirmed, at: Double(index) * 0.1)
+            if outcome != .scanning { break }
+        }
+        return outcome
+    }
+
+    func testAskedLeftOnlyTheUsersLeftPasses() {
+        let rules = UnlockScanner.Rules(challenge: .left)
+        // Measured on a real camera: turning to your own left reads +0.7, your own right -0.85.
+        XCTAssertEqual(scan(rules, heads: [0, 0, 0, 0.3, 0.7, 0.7]), .recognized)
+        XCTAssertEqual(scan(rules, heads: [0, 0, 0, -0.3, -0.85, -0.85] + Array(repeating: -0.85, count: 80)), .noLiveness)
+    }
+
+    func testAskedRightOnlyTheUsersRightPasses() {
+        let rules = UnlockScanner.Rules(challenge: .right)
+        XCTAssertEqual(scan(rules, heads: [0, 0, 0, -0.3, -0.85, -0.85]), .recognized)
+        XCTAssertEqual(scan(rules, heads: [0, 0, 0, 0.3, 0.7, 0.7] + Array(repeating: 0.7, count: 80)), .noLiveness)
+    }
+
+    func testComingBackFromTheOtherSideIsNotATurn() {
+        // Turned to the right when asked for the left, then back to the middle: not the left.
+        let rules = UnlockScanner.Rules(challenge: .left)
+        let backToMiddle: [CGFloat] = [-0.7, -0.7, -0.7, -0.4, -0.1, 0, 0, 0] + Array(repeating: 0, count: 80)
+        XCTAssertEqual(scan(rules, heads: [0, 0] + backToMiddle), .noLiveness)
+    }
+
+    func testStillTurnedWhenAskedHasToComeBackThenGo() {
+        // Already turned left when asked: staying there isn't enough, going back and then left again is.
+        let rules = UnlockScanner.Rules(challenge: .left)
+        XCTAssertEqual(scan(rules, heads: [0, 0, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6]), .scanning)
+        XCTAssertEqual(scan(rules, heads: [0, 0, 0.6, 0.6, 0.3, 0.05, 0, 0.5, 0.5, 0.5, 0.5]), .recognized)
+    }
+
     func testSpoofModelBlocksAndPasses() {
         let rules = UnlockScanner.Rules(usesSpoofModel: true)
         XCTAssertEqual(scan(rules, yaws: Array(repeating: 0, count: 20), model: -4), .spoof)
@@ -860,6 +900,39 @@ final class LightAdvisorTests: XCTestCase {
         var run = Run()
         run.feed(face(quality: 0.27, brightness: 0.4), seconds: 6)
         XCTAssertEqual(run.level, .none)
+    }
+
+    func testTheLightGetsBrighterWhileTheFaceIsHardToRead() {
+        var run = Run()
+        run.feed(face(quality: 0.05), seconds: 2.5)
+        let early = run.advisor.intensity
+        run.feed(face(quality: 0.05), from: 2.6, seconds: 3)
+        XCTAssertGreaterThan(run.advisor.intensity, early)
+        XCTAssertEqual(run.advisor.intensity, 1, accuracy: 0.001)
+    }
+
+    func testTheLightStopsGettingBrighterOnceTheFaceMatches() {
+        var run = Run()
+        run.feed(face(quality: 0.05), seconds: 2.5)
+        var time = 2.6
+        while time <= 4 { run.level = run.advisor.observe(face(quality: 0.05), exposureSettled: true, identified: true, at: time); time += 0.1 }
+        let held = run.advisor.intensity
+        while time <= 8 { run.level = run.advisor.observe(face(quality: 0.05), exposureSettled: true, identified: true, at: time); time += 0.1 }
+        XCTAssertEqual(run.advisor.intensity, held, accuracy: 0.001)
+    }
+
+    func testARetryStartsWhereTheLastTryGotTo() {
+        var advisor = LightAdvisor()
+        advisor.start(intensity: 0.8)
+        XCTAssertEqual(advisor.intensity, 0.8, accuracy: 0.001)
+        advisor.start(intensity: 3)
+        XCTAssertEqual(advisor.intensity, 1, accuracy: 0.001)
+    }
+
+    func testAFaceSeenWellInAnOrdinaryRoomNeverRaisesIt() {
+        var run = Run()
+        run.feed(face(quality: 0.6), seconds: 8)
+        XCTAssertEqual(run.advisor.intensity, 0)
     }
 
     func testALightThatHelpedIsLeftAlone() {

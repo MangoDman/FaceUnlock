@@ -67,13 +67,13 @@
 
 ### In the dark
 
-If the camera can’t see your face properly (a poor picture of it, a dim flat picture, or, if you ask, no face at all), a soft white light flows out from the shape across the top of the screen. It follows the shape’s outline, drifts and thins away with no edge, and stays on until you’re in, through any failed tries. A face that is seen well never lights it. If the first light doesn’t help, it steps up once.
+If the camera can’t see your face properly (a poor picture of it, a dim flat picture, or, if you ask, no face at all), a soft white light flows out from the shape across the top of the screen. It follows the shape’s outline, drifts and thins away with no edge, and stays on until you’re in, through any failed tries. A face that is seen well never lights it. In **Automatic** (the default) the light starts gentle and, while your face is still hard to read, grows brighter and wider, up to the extra brightness your display can show, then holds once you match. A retry starts where the last try got to.
 
 | Compact | Pill |
 |:---:|:---:|
 | <img src="Screenshots/readme/halo-compact.gif" width="400" alt="A soft white light flowing out from the compact bar in a dark room"> | <img src="Screenshots/readme/halo-pill.gif" width="400" alt="A soft white light flowing out from the pill in a dark room"> |
 
-Switch it off, choose Comfort, Balanced or Reliable, or let it also light when no face can be seen in **Settings → Appearance**.
+In **Settings → Appearance** you can switch it off, choose **Light Strength** (Automatic, Comfort, Balanced, Reliable, or **Max**: pure white at full strength with all of the display’s extra brightness) and **Light Size** (Automatic, Small, Medium or Large), or let it also light when no face can be seen.
 
 ### Touch ID, your password and the countdown
 
@@ -145,7 +145,7 @@ If anything goes wrong, use your password or Touch ID as usual. **Settings → A
 |---|---|
 | Permissions | Everything FaceUnlock needs, with a tick or a button for each |
 | General | Status, open at login, licences, support, detailed log |
-| Appearance | Style, preview as another Mac, which display, light for dark rooms (strength, and when no face can be seen), setup guide |
+| Appearance | Style, preview as another Mac, which display, light for dark rooms (strength, size, and when no face can be seen), setup guide |
 | Face Unlock & Password | Password, appearances, the main switch, Test Recognition |
 | Security | Standard, High or Maximum; attention, solitude, matching |
 | Lock & Presence | Time limit (5 minutes to 3 hours), password at least every few days, attempts, lock when you leave |
@@ -185,7 +185,7 @@ What you’ll see, and why:
 1. The face matches yours (Balanced or Strict).
 2. No screen glare or phone-shaped edges.
 3. **High** (default): a blink, or the depth of your nose showing as your head turns slightly.
-4. **Maximum**: also a head turn in a random direction.
+4. **Maximum**: also a head turn in a random direction. It is measured from straight ahead, and your head must have been square to the screen first, so only the asked way counts.
 5. Optionally: eyes open and facing the screen, and nobody else in view.
 
 **Hardening:**
@@ -256,9 +256,9 @@ The website’s source is kept separately.
 
 ## Status
 
-**Confirmed** on one MacBook Pro, macOS 27.0.1: recognition, real lock-screen unlocks with the liveness, typing and animation code, the face setup scan (including one with glasses), the dark-room light (lit, kept on through retries, gone at unlock), the Touch ID and password ticks, lock-when-you-leave with its countdown, and the lock screen staying lit after a lock.
+**Confirmed** on one MacBook Pro, macOS 27.0.1: recognition, real lock-screen unlocks with the liveness, typing and animation code, the face setup scan (including one with glasses), the dark-room light (lit, kept on through retries, gone at unlock), the direction of the Maximum head turn (measured: your own left and right read opposite signs, and the two readings agree), the Touch ID and password ticks, lock-when-you-leave with its countdown, and the lock screen staying lit after a lock.
 
-**Not confirmed:** photo and video attempts against the liveness checks (tested on simulated data only), the Maximum challenge, hat scans, another person, a real time-limit expiry, the card shown with the lid shut (with or without a Touch ID keyboard), the extra-bright step of the dark-room light on displays that can show brighter-than-white, Intel Macs, and Macs without a notch or with a Dynamic Island. Masks are not supported.
+**Not confirmed:** photo and video attempts against the liveness checks (tested on simulated data only), the Maximum challenge, hat scans, another person, a real time-limit expiry, the card shown with the lid shut (with or without a Touch ID keyboard), Max and the brightest steps of the dark-room light on a real lock screen in a dark room (the display does grant the extra brightness: its headroom went from 1.2 to 5.3 times ordinary white), Intel Macs, and Macs without a notch or with a Dynamic Island. Masks are not supported.
 
 ## Credits and licence
 

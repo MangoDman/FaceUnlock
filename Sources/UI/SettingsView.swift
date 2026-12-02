@@ -759,6 +759,11 @@ struct SettingsView: View {
                 } label: {
                     RowLabel("Light Strength", "sun.max")
                 }
+                Picker(selection: $app.lightSize) {
+                    ForEach(AppModel.LightSize.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    RowLabel("Light Size", "arrow.up.left.and.arrow.down.right")
+                }
                 toggle("Also When No Face Can Be Seen", "eye.slash", $app.lightsWhenNothingSeen)
             }
             Picker(selection: $app.notchFollowsPointer) {

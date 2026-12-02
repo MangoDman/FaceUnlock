@@ -73,6 +73,15 @@ struct UnlockScanner {
     private var spoofScores: [Float] = []
     private var challengeStart: TimeInterval?
     private var challengeBaseline: CGFloat = 0
+    /// The head has been roughly square to the screen since the turn was asked for.
+    private var challengeArmed = false
+
+    /// Vision's head angle (radians, positive toward the user's left, about zero facing the screen):
+    /// within this of zero counts as square to the screen, and past this is a turn.
+    static let squareToScreen: CGFloat = 0.15
+    static let deliberateTurn: CGFloat = 0.28
+    /// How long a turn may take, once asked for.
+    static let turnWindow: TimeInterval = 6
     private var challengePassed = false
 
     init(rules: Rules = Rules()) { self.rules = rules }
@@ -134,19 +143,31 @@ struct UnlockScanner {
         needsLiveness = everMatched && (liveness == .pending || !modelSatisfied)
 
         if let turn = rules.challenge, !challengePassed {
+            let direction: CGFloat = turn == .left ? 1 : -1
             if let began = challengeStart {
-                let moved = (sample.yaw - challengeBaseline) * (turn == .left ? 1 : -1)
-                if moved > 0.2 {
+                let turned: Bool
+                if let head = sample.headYaw {
+                    // Measured from straight ahead, not from wherever the head was when the turn was
+                    // asked for: a head still coming back from the other side must not count. So the
+                    // head has to have been square to the screen first, and then go the asked way.
+                    if abs(head) < Self.squareToScreen { challengeArmed = true }
+                    turned = challengeArmed && head * direction >= Self.deliberateTurn
+                } else {
+                    // Without Vision's angles, the nose measurement, from where it was when asked.
+                    turned = (sample.yaw - challengeBaseline) * direction > 0.2
+                }
+                if turned {
                     challengePassed = true
                     challengePrompt = nil
                     // Must be recognised again after turning back.
                     matches = 0
-                } else if time - began > 5 {
+                } else if time - began > Self.turnWindow {
                     return .noLiveness
                 }
             } else if identified, liveness == .confirmed, modelSatisfied {
                 challengeStart = time
                 challengeBaseline = sample.yaw
+                challengeArmed = false
                 challengePrompt = turn
             }
         }
@@ -174,6 +195,7 @@ struct UnlockScanner {
         spoofScores = []
         spoofScore = nil
         challengeStart = nil
+        challengeArmed = false
         challengePrompt = nil
         challengePassed = false
     }
