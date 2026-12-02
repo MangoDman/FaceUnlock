@@ -83,18 +83,6 @@ Open the Mac with Touch ID or your password and the shape carries on in the same
 |:---:|:---:|:---:|
 | <img src="Screenshots/readme/touchid-tick.gif" width="250" alt="A fingerprint spreading out to the ring, which turns into a tick"> | <img src="Screenshots/readme/password-tick.gif" width="250" alt="Four password dots spreading out to the ring, which turns into a tick"> | <img src="Screenshots/readme/locking-countdown.gif" width="250" alt="An open padlock in a ring that fills over five seconds"> |
 
-### Every moment
-
-The face shows you what to do, and each message has its own animated icon. Compact first, then Pill.
-
-<p align="center">
-  <img src="Screenshots/readme/moments-compact.png" width="900" alt="Every moment in the compact style: locked, looking, turn your head, recognized, not recognized, password required, unrecognized attempts, paused, locking in five seconds, lid closed, Touch ID and password">
-</p>
-
-<p align="center">
-  <img src="Screenshots/readme/moments-pill.png" width="900" alt="Every moment in the pill style">
-</p>
-
 ### Styles
 
 | Notch | Dynamic Island | Pill |
