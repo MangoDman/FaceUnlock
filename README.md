@@ -54,7 +54,7 @@
 | **Touch ID and password too** | Open the Mac with either and the same ring turns into the tick. |
 | **No camera, no problem** | With the lid shut it points you to Touch ID or your password. |
 | **Presence** | Lock when you leave, with a five-second countdown ring, and keep the display awake while you’re looking. |
-| **Lock screen stays lit** | After a lock the display stays on for as long as your Mac’s own setting allows, instead of going black in seconds. |
+| **Lock screen stays lit** | After a lock the display stays on for as long as your Mac’s own setting allows, instead of going black in seconds. That setting, and how soon the password is needed, are shown in FaceUnlock’s Settings and kept in step with System Settings (changing the display time asks for your Mac password). |
 | **Private** | No network requests. Face data is encrypted numbers, never pictures. |
 
 ## How it looks
@@ -148,7 +148,7 @@ If anything goes wrong, use your password or Touch ID as usual. **Settings → A
 | Appearance | Style, preview as another Mac, which display, light for dark rooms (strength, size, and when no face can be seen), setup guide |
 | Face Unlock & Password | Password, appearances, the main switch, Test Recognition |
 | Security | Standard, High or Maximum; attention, solitude, matching |
-| Lock & Presence | Time limit (5 minutes to 3 hours), password at least every few days, attempts, lock when you leave |
+| Lock & Presence | Time limit (5 minutes to 3 hours), password at least every few days, attempts, your Mac’s own display-off times and password delay (kept in step with System Settings), lock when you leave |
 | Alerts & Sounds | Sounds, haptics, where alerts appear |
 | Activity | Recent unlocks and refused attempts |
 | Privacy | Automatic face updates, Reset FaceUnlock |
@@ -175,7 +175,7 @@ What you’ll see, and why:
 | App just launched, time limit passed (45 minutes by default), or typing failed | Password or Touch ID required |
 | You lower a protection setting | Touch ID or your password is asked for first |
 | Attempts refused while locked | Reported after you unlock |
-| Lock When You Leave is on and you walk off | An open padlock in a ring counts five seconds, then it locks and the lock screen stays lit as your Mac’s setting says |
+| Lock When You Leave is on and you walk off | An open padlock in a ring counts five seconds, then it locks and the lock screen stays lit as your Mac’s setting says. **Moving the pointer or pressing a key ends the countdown at once** |
 | Lid closed (external display) | No camera: the shape points to Touch ID or your password, or asks for the password if Touch ID can’t be used |
 
 ## Security and privacy
@@ -258,7 +258,7 @@ The website’s source is kept separately.
 
 **Confirmed** on one MacBook Pro, macOS 27.0.1: recognition, real lock-screen unlocks with the liveness, typing and animation code, the face setup scan (including one with glasses), the dark-room light (lit, kept on through retries, gone at unlock), the direction of the Maximum head turn (measured: your own left and right read opposite signs, and the two readings agree), the Touch ID and password ticks, lock-when-you-leave with its countdown, and the lock screen staying lit after a lock.
 
-**Not confirmed:** photo and video attempts against the liveness checks (tested on simulated data only), the Maximum challenge, hat scans, another person, a real time-limit expiry, the card shown with the lid shut (with or without a Touch ID keyboard), Max and the brightest steps of the dark-room light on a real lock screen in a dark room (the display does grant the extra brightness: its headroom went from 1.2 to 5.3 times ordinary white), Intel Macs, and Macs without a notch or with a Dynamic Island. Masks are not supported.
+**Not confirmed:** ending the lock countdown by moving or typing, changing the display-off time from FaceUnlock (it needs the macOS password prompt), photo and video attempts against the liveness checks (tested on simulated data only), the Maximum challenge, hat scans, another person, a real time-limit expiry, the card shown with the lid shut (with or without a Touch ID keyboard), Max and the brightest steps of the dark-room light on a real lock screen in a dark room (the display does grant the extra brightness: its headroom went from 1.2 to 5.3 times ordinary white), Intel Macs, and Macs without a notch or with a Dynamic Island. Masks are not supported.
 
 ## Credits and licence
 
